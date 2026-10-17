@@ -71,7 +71,7 @@ class ModelEgoCast(ModelBase):
         if self.opt['netG']['video_model']:
             load_path_video = 'model_zoo/egovlp.pth'
             print('Loading model for video [{:s}] ...'.format(load_path_video))
-            model_video = torch.load(load_path_video)
+            model_video = torch.load(load_path_video, map_location='cpu', weights_only=False)
             m_video_statedict = model_video['state_dict']
             #new_state_dict = {}
             #for (key, param) in m_video_statedict.items():
@@ -427,7 +427,7 @@ class ModelEgoCastEval(ModelBase):
         if self.opt['netG']['video_model']:
             load_path_video = 'model_zoo/egovlp.pth'
             print('Loading model for video [{:s}] ...'.format(load_path_video))
-            model_video = torch.load(load_path_video)
+            model_video = torch.load(load_path_video, map_location='cpu', weights_only=False)
             m_video_statedict = model_video['state_dict']
             #new_state_dict = {}
             #for (key, param) in m_video_statedict.items():

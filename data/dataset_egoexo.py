@@ -20,7 +20,7 @@ import joblib
 #from mpi4py import MPI
 from scipy.spatial.transform import Rotation as R
 
-random.seed(1)
+# seeding is done in the training script from opt['train']['manual_seed']
 
 def my_collate_multiprocessing(batch):
 
@@ -61,33 +61,34 @@ def my_collate(batch):
 
 class Dataset_EgoExo_images(Dataset):
     def __init__(self, opt, root="dataset", slice_window=21,
-                image_folder="dataset/image_takes/aria_214", use_pseudo=False):
+                image_folder="image_takes/aria_214", use_pseudo=False):
         super(Dataset_EgoExo_images,self).__init__()
-        self.root = root
+        self.root = opt.get('dataroot',root) 
         self.split = opt['split']
 
-        
-        self.root_poses = os.path.join(root, "annotations", "ego_pose", self.split, "body")
+        print('loading from root:',self.root)
+        self.root_poses = os.path.join(self.root, "annotations", "ego_pose", self.split, "body")
         self.use_pseudo = opt['use_pseudo']
         self.use_rot = opt["use_rot"]
         self.coord = opt["coord"]
         self.slice_window =  slice_window
         # load sequences paths
-
         
-        manually_annotated_takes = os.listdir(os.path.join(self.root_poses,"annotation"))
+        self.image_folder = self.root+'/'+ image_folder
+        
+        manually_annotated_takes = sorted(os.listdir(os.path.join(self.root_poses,"annotation")))
         manually_annotated_takes = [take.split(".")[0] for take in manually_annotated_takes]
 
         #Some video takes folders are empty when downloading them from egoexo-4D and need to be removed.
 
         if opt['video_model']:
-            video_takes = set(os.listdir(image_folder))  # Use a set for O(1) lookups
+            video_takes = set(os.listdir(self.image_folder))  # Use a set for O(1) lookups
 
             manually_annotated_takes = [take for take in manually_annotated_takes if take in video_takes]
 
         
         if self.use_pseudo:
-            pseudo_annotated_takes = os.listdir(os.path.join(self.root_poses,"automatic"))
+            pseudo_annotated_takes = sorted(os.listdir(os.path.join(self.root_poses,"automatic")))
             pseudo_annotated_takes = [take.split(".")[0] for take in pseudo_annotated_takes]
         
         cameras = os.listdir(self.root_poses.replace("body", "camera_pose"))
@@ -95,7 +96,7 @@ class Dataset_EgoExo_images(Dataset):
         
         self.takes_uids = pseudo_annotated_takes if self.use_pseudo else manually_annotated_takes
         self.takes_metadata = {}
-        img_list = os.listdir(image_folder)
+        img_list = os.listdir(self.image_folder)
         for take_uid in self.takes_uids:
             take_temp = self.get_metadata_take(take_uid)
             if take_temp and 'bouldering' not in take_temp['take_name']:
@@ -156,7 +157,7 @@ class Dataset_EgoExo_images(Dataset):
             min_frames = self.slice_window + 1 if self.split == "train" else 1
             dropped = 0
             for take_uid in list(self.poses.keys()):
-                available = {f[:-4] for f in os.listdir(os.path.join(image_folder, take_uid)) if f.endswith(".png")}
+                available = {f[:-4] for f in os.listdir(os.path.join(self.image_folder, take_uid)) if f.endswith(".png")}
                 frames = {k: v for k, v in self.poses[take_uid].items() if k in available}
                 if len(frames) < min_frames:
                     del self.poses[take_uid]
@@ -174,7 +175,7 @@ class Dataset_EgoExo_images(Dataset):
             T.Resize(224),
             T.ToTensor(),
             T.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))])
-        self.image_folder =  image_folder
+        #self.image_folder =  image_folder
         self.poses_takes_uids = list(self.poses.keys())
         
 
@@ -339,35 +340,36 @@ class Dataset_EgoExo_images(Dataset):
 
 class Dataset_EgoExo_images_multi(Dataset):
     def __init__(self, opt, root="dataset", slice_window=21,
-                image_folder="dataset/image_takes/aria_214", use_pseudo=False):
+                image_folder="image_takes/aria_214", use_pseudo=False):
         
         super(Dataset_EgoExo_images_multi,self).__init__()
 
-        self.root = root
+        self.root = opt.get('dataroot',root)
         #self.root_takes = os.path.join(root, "takes")
         self.split = opt['split']
 
         
-        self.root_poses = os.path.join(root, "annotations", "ego_pose", self.split, "body")
+        self.root_poses = os.path.join(self.root, "annotations", "ego_pose", self.split, "body")
         self.use_pseudo = opt['use_pseudo']
         self.use_rot = opt["use_rot"]
         self.coord = opt["coord"]
         self.slice_window =  slice_window
         # load sequences paths
-
         
-        manually_annotated_takes = os.listdir(os.path.join(self.root_poses,"annotation"))
+        self.image_folder = self.root+'/'+image_folder
+        
+        manually_annotated_takes = sorted(os.listdir(os.path.join(self.root_poses,"annotation")))
         manually_annotated_takes = [take.split(".")[0] for take in manually_annotated_takes]
 
         #Some video takes folders are empty when downloading them from egoexo-4D and need to be removed.
 
         if opt['video_model']:
-            video_takes = set(os.listdir(image_folder))  # Use a set for O(1) lookups
+            video_takes = set(os.listdir(self.image_folder))  # Use a set for O(1) lookups
 
             manually_annotated_takes = [take for take in manually_annotated_takes if take in video_takes]
 
         if self.use_pseudo:
-            pseudo_annotated_takes = os.listdir(os.path.join(self.root_poses,"automatic"))
+            pseudo_annotated_takes = sorted(os.listdir(os.path.join(self.root_poses,"automatic")))
             pseudo_annotated_takes = [take.split(".")[0] for take in pseudo_annotated_takes]
         
         cameras = os.listdir(self.root_poses.replace("body", "camera_pose"))
@@ -380,7 +382,7 @@ class Dataset_EgoExo_images_multi(Dataset):
         #self.takes_uids = self.distribution["take_uid"].values
         self.takes_uids = pseudo_annotated_takes if self.use_pseudo else manually_annotated_takes
         self.takes_metadata = {}
-        img_list = os.listdir(image_folder)
+        img_list = os.listdir(self.image_folder)
         for take_uid in self.takes_uids:
             take_temp = self.get_metadata_take(take_uid)
             if take_temp and 'bouldering' not in take_temp['take_name']:
@@ -446,7 +448,7 @@ class Dataset_EgoExo_images_multi(Dataset):
             T.Resize(224),
             T.ToTensor(),
             T.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))])
-        self.image_folder =  image_folder
+        #self.image_folder =  image_folder
         self.poses_takes_uids = list(self.poses.keys())
         
         print('Dataset lenght: {}'.format(len(self.poses)))

@@ -5,6 +5,16 @@ from torch.nn import init
 import os
 
 
+def get_device(opt):
+    if not opt['gpu_ids']:
+        return torch.device('cpu')
+    if torch.cuda.is_available():
+        return torch.device('cuda')
+    if torch.backends.mps.is_available():
+        return torch.device('mps')
+    return torch.device('cpu')
+
+
 """
 # --------------------------------------------
 # define training model
@@ -43,7 +53,7 @@ def define_Model(opt):
 def define_G(opt):
     opt_net = opt['netG']
     net_type = opt_net['net_type']
-    device = torch.device('cuda' if opt['gpu_ids'] else 'cpu')
+    device = get_device(opt)
 
     if net_type == 'EgoCast':
         from models.network import EgoCast as net

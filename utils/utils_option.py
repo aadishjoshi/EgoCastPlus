@@ -170,11 +170,13 @@ def find_last_checkpoint(save_dir, net_type='G'):
         init_path: model path
     """
     file_list = glob.glob(os.path.join(save_dir, '*_{}.pth'.format(net_type)))
-    if file_list:
-        iter_exist = []
-        for file_ in file_list:
-            iter_current = re.findall(r"(\d+)_{}.pth".format(net_type), file_)
-            iter_exist.append(int(iter_current[0]))
+    iter_exist = []
+    for file_ in file_list:
+        # skip non-numeric checkpoints such as 'latest_G.pth'
+        iter_current = re.fullmatch(r"(\d+)_{}\.pth".format(net_type), os.path.basename(file_))
+        if iter_current:
+            iter_exist.append(int(iter_current.group(1)))
+    if iter_exist:
         init_iter = max(iter_exist)
         init_path = os.path.join(save_dir, '{}_{}.pth'.format(init_iter, net_type))
     else:

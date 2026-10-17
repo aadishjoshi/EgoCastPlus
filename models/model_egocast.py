@@ -270,6 +270,15 @@ class ModelEgoCast(ModelBase):
             use_rot= self.opt['datasets']['test']['use_rot']
 
             input_singleframe = False
+            # the video model needs the image window matching each pose window
+            video_model = self.opt['netG']['video_model']
+            images = self.image.squeeze(0) if video_model else None
+
+            def run_netG(start, end):
+                if video_model:
+                    return self.netG(self.L[start:end].unsqueeze(0), images[start:end].unsqueeze(0))
+                return self.netG(self.L[start:end].unsqueeze(0))
+
             with torch.no_grad():
 
                 if self.L.shape[0] < window_size:
@@ -286,7 +295,7 @@ class ModelEgoCast(ModelBase):
                         E_global_orientation_list = []                     
 
                         for frame_idx in range(0,self.L.shape[0]):
-                            E_global_orientation = self.netG(self.L[0:frame_idx+1].unsqueeze(0))
+                            E_global_orientation = run_netG(0, frame_idx+1)
                             E_global_orientation_list.append(E_global_orientation)    
                         E_global_orientation_tensor = torch.cat(E_global_orientation_list, dim=0)
 
@@ -303,14 +312,20 @@ class ModelEgoCast(ModelBase):
                     else:
                         E_global_orientation_list_1 = []        
                         for frame_idx in range(0,window_size):
-                            E_global_orientation = self.netG(self.L[0:frame_idx+1].unsqueeze(0))
+                            E_global_orientation = run_netG(0, frame_idx+1)
                             E_global_orientation_list_1.append(E_global_orientation)
                         E_global_orientation_1 = torch.cat(E_global_orientation_list_1, dim=0)
 
-                    for frame_idx in range(window_size,self.L.shape[0]):
-                        input_list_2.append(self.L[frame_idx-window_size:frame_idx+1,...].unsqueeze(0))
-                    input_tensor_2 = torch.cat(input_list_2, dim = 0)
-                    E_global_orientation_2 = self.netG(input_tensor_2)
+                    if video_model:
+                        # one window at a time: batching every image window of a take would not fit in memory
+                        for frame_idx in range(window_size,self.L.shape[0]):
+                            input_list_2.append(run_netG(frame_idx-window_size, frame_idx+1))
+                        E_global_orientation_2 = torch.cat(input_list_2, dim=0)
+                    else:
+                        for frame_idx in range(window_size,self.L.shape[0]):
+                            input_list_2.append(self.L[frame_idx-window_size:frame_idx+1,...].unsqueeze(0))
+                        input_tensor_2 = torch.cat(input_list_2, dim = 0)
+                        E_global_orientation_2 = self.netG(input_tensor_2)
  
                     E_global_orientation_tensor = torch.cat([E_global_orientation_1,E_global_orientation_2], dim=0)
             self.E_global_orientation = E_global_orientation_tensor

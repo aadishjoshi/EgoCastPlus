@@ -9,7 +9,8 @@ class ModelBase():
     def __init__(self, opt):
         self.opt = opt                         # opt
         self.save_dir = opt['path']['models']  # save models
-        self.device = torch.device('cuda' if opt['gpu_ids'] is not None else 'cpu')
+        from models.select_model import get_device
+        self.device = get_device(self.opt)
 #        self.device = torch.device('cpu')
         self.is_train = opt['is_train']        # training or not
         self.schedulers = []                   # schedulers
@@ -185,12 +186,12 @@ class ModelBase():
 
         network = self.get_bare_model(network)
         if strict:
-            state_dict = torch.load(load_path)
+            state_dict = torch.load(load_path, map_location=self.device, weights_only=False)
             if param_key in state_dict.keys():
                 state_dict = state_dict[param_key]
             network.load_state_dict(state_dict, strict=strict)
         else:
-            state_dict_old = torch.load(load_path)
+            state_dict_old = torch.load(load_path, map_location=self.device, weights_only=False)
             state_dict_old_ = {}
             param_key_='stabilizer.0.weight'
             param_key_2 = 'stabilizer.0.weight'
@@ -224,7 +225,7 @@ class ModelBase():
     # load the state_dict of the optimizer
     # ----------------------------------------
     def load_optimizer(self, load_path, optimizer):
-        optimizer.load_state_dict(torch.load(load_path, map_location=lambda storage, loc: storage.cuda(torch.cuda.current_device())))
+        optimizer.load_state_dict(torch.load(load_path, map_location=self.device, weights_only=False))
 
     def update_E(self, decay=0.999):
         netG = self.get_bare_model(self.netG)

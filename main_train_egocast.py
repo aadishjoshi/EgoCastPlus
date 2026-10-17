@@ -155,10 +155,32 @@ def main(json_path='options/train_egocast_imu.json'):
     # update opt
     # ----------------------------------------
     # -->-->-->-->-->-->-->-->-->-->-->-->-->-
-    init_iter, init_path_G = option.find_last_checkpoint(opt['path']['models'], net_type='G')
+    resume_iter = opt['train'].get('resume_iter')
+    if resume_iter is not None:
+        init_iter = int(resume_iter)
+        init_path_G = os.path.join(opt['path']['models'], '{}_G.pth'.format(init_iter))
+        if not os.path.exists(init_path_G):
+            raise FileNotFoundError('resume_iter={} but [{}] does not exist'.format(init_iter, init_path_G))
+    else:
+        init_iter, init_path_G = option.find_last_checkpoint(opt['path']['models'], net_type='G')
     if init_path_G is not None:
         opt['path']['pretrained_netG'] = init_path_G
+        opt['path']['pretrained'] = init_path_G
+    # E / optimizer are only saved for the same step when E_decay > 0 / G_optimizer_reuse
+    init_path_E = os.path.join(opt['path']['models'], '{}_E.pth'.format(init_iter))
+    if init_path_G is not None and os.path.exists(init_path_E):
+        opt['path']['pretrained_netE'] = init_path_E
+    init_path_optimizerG = os.path.join(opt['path']['models'], '{}_optimizerG.pth'.format(init_iter))
+    if init_path_G is not None and os.path.exists(init_path_optimizerG):
+        opt['path']['pretrained_optimizerG'] = init_path_optimizerG
     current_step = init_iter
+
+    # checkpoints are saved before testing, so a checkpoint on a test step may not have
+    # been evaluated yet: rewind one step and run that test before resuming training
+    test_first = False
+    if init_iter > 0 and init_iter % opt['train']['checkpoint_test'] == 0:
+        current_step = init_iter - 1
+        test_first = True
 
     # --<--<--<--<--<--<--<--<--<--<--<--<--<-
 
@@ -216,7 +238,8 @@ def main(json_path='options/train_egocast_imu.json'):
                                       shuffle=dataset_opt['dataloader_shuffle'],
                                       num_workers=dataset_opt['dataloader_num_workers'],
                                       drop_last=True,
-                                      pin_memory=True
+                                      pin_memory=True,
+                                      generator=torch.Generator().manual_seed(seed)
                                       )
         elif phase == 'test':
             test_set = define_Dataset(dataset_opt)
@@ -251,7 +274,8 @@ def main(json_path='options/train_egocast_imu.json'):
     constant = np.load('data/mean_with_off.npy')
     constant = torch.from_numpy(constant)
     test_step = 0
-    test_first = False
+    if init_path_G is not None:
+        logger.info('Resuming from iteration {:d} using [{:s}]'.format(init_iter, init_path_G))
     for epoch in range(1000000):  # keep running
         for i, train_data in enumerate(train_loader):
 
@@ -414,6 +438,7 @@ def main(json_path='options/train_egocast_imu.json'):
                 wandb.log({'MPJPE':pos_error*100,'MPJVE':vel_error*100,'test_step':test_step})
                 # testing log
                 logger.info('<epoch:{:3d}, iter:{:8,d}, Average positional error [cm]: {:<.5f}, Average velocity error [cm/s]: {:<.5f}, Positional error baseline [cm/s]: {:<.5f}\n'.format(epoch, current_step,pos_error*100, vel_error*100,pos_error_baseline*100))
+                test_first = False
 
         if opt['train']['max_iter'] and current_step > opt['train']['max_iter']:
             break
