@@ -206,7 +206,11 @@ class ModelEgoCast(ModelBase):
         
         if not self.opt['netG']['use_rot']:
             global_orientation_loss = (self.visible[:,-1]*self.G_lossfn(self.E_global_orientation.reshape(self.gt.shape[0],17,3), self.gt[:,-1]).mean(axis=2))
-            global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum()
+            
+            #the avg error over joints that actually have annotation. 
+            #without it missing joints would make loss smaller than it really is
+            
+            global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum() 
             loss =  global_orientation_loss 
         else:
             self.E_skel = self.E_global_orientation[:,:51].reshape(self.gt.shape[0],17,3)

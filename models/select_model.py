@@ -64,7 +64,15 @@ def define_G(opt):
                    nhead = opt_net['nhead'],
                    device = device,
                    opt=opt)
-
+    elif net_type == 'EgoCast_future':
+        from models.network_future import EgoCast as net
+        netG = net(input_dim=opt_net['input_dim'],
+                   output_dim=opt_net['output_dim'],
+                   num_layer=opt_net['num_layer'],
+                   embed_dim=opt_net['embed_dim'],
+                   nhead = opt_net['nhead'],
+                   device = device,
+                   opt=opt)
     else:
         raise NotImplementedError('netG [{:s}] is not found.'.format(net_type))
 

@@ -22,7 +22,7 @@ def extract_images(args):
     idx, root_poses, root_takes, phase, progress_bar = args
     folder = "annotation"
 
-    image_output_path = f"dataset/image_takes/aria_214"
+    image_output_path = f"/home/jmk445/datasets/egodataset/dataset/image_takes/aria_214"
     os.makedirs(image_output_path, exist_ok=True)
 
     takes = os.listdir(os.path.join(root_poses, folder))
@@ -34,7 +34,7 @@ def extract_images(args):
     take_json_path = os.path.join(root_poses, folder, take)
     take_json = json.load(open(take_json_path))
 
-    takes_json_path = "/Users/aadishjoshi/Documents/JupyterNotebook/GITHUB_CODE/cs5243_project/dataset/takes.json"  # Adjust the path if necessary
+    takes_json_path = "/home/jmk445/datasets/egodataset/dataset/takes.json"  # Adjust the path if necessary
 
     # Load takes.json
     with open(takes_json_path, "r") as f:
@@ -81,8 +81,8 @@ def extract_images(args):
     progress_bar.update(1)  # Update the tqdm progress bar
 
 def main():
-    root_takes = "/Users/aadishjoshi/Documents/JupyterNotebook/GITHUB_CODE/cs5243_project/dataset/takes/"
-    base_root_poses = "/Users/aadishjoshi/Documents/JupyterNotebook/GITHUB_CODE/cs5243_project/dataset/annotations/ego_pose"
+    root_takes = "/home/jmk445/datasets/egodataset/dataset/takes/"
+    base_root_poses = "/home/jmk445/datasets/egodataset/dataset/annotations/ego_pose"
 
     phases = ["train", "test", "val"]
 
