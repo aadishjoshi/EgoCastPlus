@@ -8,6 +8,7 @@ from collections import OrderedDict
 import logging
 import torch
 from torch.utils.data import DataLoader
+from torch.utils.tensorboard import SummaryWriter
 from utils import utils_logger
 from utils import utils_option as option
 from data.select_dataset import define_Dataset
@@ -231,8 +232,9 @@ def main(json_path='options/train_egocast_imu.json'):
         if phase == 'train':
      
             train_set = define_Dataset(dataset_opt)
-            train_size = int(math.ceil(len(train_set) / dataset_opt['dataloader_batch_size']))
-            logger.info('Number of train images: {:,d}, iters: {:,d}'.format(len(train_set), train_size))
+            # drop_last=True below, so a partial last batch is not an iteration
+            train_size = len(train_set) // dataset_opt['dataloader_batch_size']
+            logger.info('Number of train samples: {:,d}, iters per epoch: {:,d}'.format(len(train_set), train_size))
             train_loader = DataLoader(train_set,
                                       batch_size=dataset_opt['dataloader_batch_size'],
                                       shuffle=dataset_opt['dataloader_shuffle'],
@@ -276,12 +278,62 @@ def main(json_path='options/train_egocast_imu.json'):
     test_step = 0
     if init_path_G is not None:
         logger.info('Resuming from iteration {:d} using [{:s}]'.format(init_iter, init_path_G))
-    for epoch in range(1000000):  # keep running
-        for i, train_data in enumerate(train_loader):
 
+    # every schedule setting (max_iter, checkpoint_*, G_scheduler_milestones,
+    # merge_bn_startpoint) counts ITERATIONS (optimizer steps); `epochs` is
+    # converted to iterations here. If both are set, whichever ends first wins.
+    iters_per_epoch = len(train_loader)
+    max_iter = opt['train']['max_iter']
+    if opt['train']['epochs']:
+        epoch_iters = opt['train']['epochs'] * iters_per_epoch
+        max_iter = min(max_iter, epoch_iters) if max_iter else epoch_iters
+    if max_iter:
+        logger.info('Training for {:,d} iters = {:.1f} epochs ({:,d} iters per epoch)'.format(
+            max_iter, max_iter / iters_per_epoch, iters_per_epoch))
+    else:
+        logger.info('No max_iter/epochs set: training until stopped ({:,d} iters per epoch)'.format(iters_per_epoch))
+    for key in ['checkpoint_print', 'checkpoint_save', 'checkpoint_test']:
+        every = opt['train'][key]
+        logger.info('{}: every {:,d} iters = {:.1f} epochs'.format(key, every, every / iters_per_epoch))
+        if max_iter and every > max_iter:
+            logger.warning('{} ({:,d} iters) is larger than the whole run ({:,d} iters): it never triggers'.format(key, every, max_iter))
+
+    # ReduceLROnPlateau watches either the val positional error after each test
+    # or the mean train loss over each checkpoint_print window
+    plateau_monitor = opt['train']['G_scheduler_monitor'] or 'val'
+    use_plateau = opt['train']['G_scheduler_type'] == 'ReduceLROnPlateau'
+    if use_plateau:
+        if plateau_monitor not in ('val', 'train'):
+            raise ValueError('G_scheduler_monitor must be "val" or "train", got [{}]'.format(plateau_monitor))
+        logger.info('ReduceLROnPlateau monitoring [{:s}]'.format(plateau_monitor))
+    train_losses = []
+    # best val positional error of this process (not restored on resume), saved as best_G.pth
+    best_pos_error = float('inf')
+    best_step = None
+
+    def step_plateau(metric):
+        lr_before = model.current_learning_rate()
+        model.step_plateau(metric)
+        lr_after = model.current_learning_rate()
+        if lr_after < lr_before:
+            logger.info('No improvement on [{:s}]: lr reduced {:.3e} -> {:.3e}'.format(plateau_monitor, lr_before, lr_after))
+
+    # tensorboard: on unless "tensorboard": false in the option json.
+    # purge_step drops events past the resume step left over from an interrupted run
+    tb_writer = None
+    if opt['tensorboard'] is not False:
+        tb_dir = os.path.join(opt['path']['log'], 'tensorboard')
+        tb_writer = SummaryWriter(tb_dir, purge_step=current_step + 1 if current_step > 0 else None)
+        logger.info('TensorBoard logging to [{:s}]: run `tensorboard --logdir {:s}`'.format(tb_dir, tb_dir))
+
+    epoch = current_step // iters_per_epoch
+    done = False
+    while not done:
+        for i, train_data in enumerate(train_loader):
             
             current_step += 1
-            if opt['train']['max_iter'] and current_step > opt['train']['max_iter']:
+            if max_iter and current_step > max_iter:
+                done = True
                 break
             if not test_first:
                 # -------------------------------
@@ -299,8 +351,19 @@ def main(json_path='options/train_egocast_imu.json'):
                 # 3) update learning rate
                 # -------------------------------
                 model.update_learning_rate(current_step)
+                train_losses.append(model.log_dict['total_loss'])
+                if tb_writer is not None:
+                    # log_dict is shared with wandb_dict below, which adds train_step and lr
+                    for k, v in model.log_dict.items():
+                        if k not in ('train_step', 'lr'):
+                            tb_writer.add_scalar('train/' + k, v, current_step)
+                    tb_writer.add_scalar('train/lr', model.current_learning_rate(), current_step)
+                    # grads are still on the params: zero_grad only runs at the next step
+                    grads = [p.grad.detach().norm() for p in model.netG.parameters() if p.grad is not None]
+                    tb_writer.add_scalar('train/grad_norm', torch.stack(grads).norm().item(), current_step)
                 wandb_dict = model.log_dict
                 wandb_dict['train_step']=current_step
+                wandb_dict['lr']=model.current_learning_rate()
                 wandb.log(wandb_dict)
 
                 # -------------------------------
@@ -320,6 +383,9 @@ def main(json_path='options/train_egocast_imu.json'):
                     for k, v in logs.items():  # merge log information into message
                         message += '{:s}: {:.3e} '.format(k, v)
                     logger.info(message)
+                    if use_plateau and plateau_monitor == 'train':
+                        step_plateau(sum(train_losses) / len(train_losses))
+                    train_losses = []
 
                 # -------------------------------
                 # 5) save model
@@ -427,6 +493,8 @@ def main(json_path='options/train_egocast_imu.json'):
                         vel_ = torch.stack(vel_error)[task_ids].cpu().numpy()
                         pos_b = torch.stack(pos_error_baseline)[task_ids].cpu().numpy()
                         logger.info('<epoch:{:3d}, iter:{:8,d}, Task: {}, Samples: {}, MPJPE[cm]: {:<.5f}, baseline MPJPE[cm]: {:<.5f}, MPJVE [cm/s]: {:<.5f}\n'.format(epoch, current_step,activities[str(task_num)],len(task_ids), (pos_.mean())*100, (pos_b.mean())*100, (vel_.mean())*100))
+                        if tb_writer is not None:
+                            tb_writer.add_scalar('val_task_MPJPE_cm/' + activities[str(task_num)], pos_.mean()*100, current_step)
                         
 
                 
@@ -438,13 +506,28 @@ def main(json_path='options/train_egocast_imu.json'):
                 wandb.log({'MPJPE':pos_error*100,'MPJVE':vel_error*100,'test_step':test_step})
                 # testing log
                 logger.info('<epoch:{:3d}, iter:{:8,d}, Average positional error [cm]: {:<.5f}, Average velocity error [cm/s]: {:<.5f}, Positional error baseline [cm/s]: {:<.5f}\n'.format(epoch, current_step,pos_error*100, vel_error*100,pos_error_baseline*100))
+                if tb_writer is not None:
+                    tb_writer.add_scalar('val/MPJPE_cm', float(pos_error)*100, current_step)
+                    tb_writer.add_scalar('val/MPJVE_cm_s', float(vel_error)*100, current_step)
+                    tb_writer.add_scalar('val/baseline_MPJPE_cm', float(pos_error_baseline)*100, current_step)
+                    tb_writer.flush()
+                if pos_error.item() < best_pos_error:
+                    best_pos_error = pos_error.item()
+                    best_step = current_step
+                    logger.info('New best positional error {:.5f} cm at iter {:,d}: saving best model.'.format(best_pos_error*100, best_step))
+                    model.save('best')
+                if use_plateau and plateau_monitor == 'val' and not test_first:
+                    step_plateau(pos_error.item())
                 test_first = False
 
-        if opt['train']['max_iter'] and current_step > opt['train']['max_iter']:
-            break
+        epoch += 1
 
     logger.info('Saving the final model.')
     model.save('latest')
+    if best_step is not None:
+        logger.info('Best positional error {:.5f} cm at iter {:,d}, saved as best_G.pth'.format(best_pos_error*100, best_step))
+    if tb_writer is not None:
+        tb_writer.close()
     logger.info('End of training.')
 
 

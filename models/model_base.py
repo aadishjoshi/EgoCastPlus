@@ -1,6 +1,7 @@
 import os
 import torch
 import torch.nn as nn
+from torch.optim import lr_scheduler
 from utils.utils_bnorm import merge_bn, tidy_sequential
 from torch.nn.parallel import DataParallel, DistributedDataParallel
 
@@ -61,10 +62,18 @@ class ModelBase():
 
     def update_learning_rate(self, n):
         for scheduler in self.schedulers:
-            scheduler.step(n)
+            # ReduceLROnPlateau steps on a metric, not an iteration: see step_plateau
+            if not isinstance(scheduler, lr_scheduler.ReduceLROnPlateau):
+                scheduler.step(n)
+
+    def step_plateau(self, metric):
+        for scheduler in self.schedulers:
+            if isinstance(scheduler, lr_scheduler.ReduceLROnPlateau):
+                scheduler.step(metric)
 
     def current_learning_rate(self):
-        return self.schedulers[0].get_lr()[0]
+        # read the optimizer directly: get_lr() reports a wrong value on milestone steps
+        return self.schedulers[0].optimizer.param_groups[0]['lr']
 
     def requires_grad(self, model, flag=True):
         for p in model.parameters():

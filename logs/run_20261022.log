@@ -1,0 +1,965 @@
+26-10-22 12:28:23.324 :   task: EgoCast
+  model: egocast
+  gpu_ids: [3, 5, 7]
+  merge_bn: True
+  merge_bn_startpoint: 450000
+  path:[
+    root: results/IMU-based
+    pretrained_netG: None
+    task: results/IMU-based/EgoCast
+    log: results/IMU-based/EgoCast
+    options: results/IMU-based/EgoCast/options
+    pretrained: None
+    models: results/IMU-based/EgoCast/models
+    images: results/IMU-based/EgoCast/videos
+  ]
+  support_dir: support_data/
+  wandb_mode: disabled
+  wandb_name: IMU-based
+  datasets:[
+    train:[
+      name: train_dataset
+      dataset_type: egoexo
+      dataroot: /home/jmk445/datasets/egodataset/dataset
+      split: train
+      dataloader_shuffle: True
+      dataloader_num_workers: 0
+      dataloader_batch_size: 256
+      num_input: 1
+      window_size: 20
+      fold: 1
+      single_joint: True
+      video_model: False
+      use_aria: True
+      use_pseudo: False
+      use_rot: False
+      coord: None
+      phase: train
+      scale: 1
+    ]
+    test:[
+      name: test_dataset
+      dataset_type: egoexo
+      dataroot: /home/jmk445/datasets/egodataset/dataset
+      dataloader_batch_size: 1
+      num_input: 1
+      window_size: 20
+      fold: 2
+      single_joint: True
+      video_model: False
+      use_aria: True
+      forecast_sec: 0
+      split: val
+      use_pseudo: False
+      use_rot: False
+      coord: None
+      phase: test
+      scale: 1
+    ]
+  ]
+  netG:[
+    net_type: EgoCast
+    num_layer: 3
+    input_dim: 3
+    output_dim: 132
+    embed_dim: 256
+    nhead: 8
+    init_type: kaiming_normal
+    init_bn_type: uniform
+    init_gain: 0.2
+    video_model: False
+    use_rot: False
+    scale: 1
+  ]
+  train:[
+    G_lossfn_type: l1
+    G_lossfn_weight: 1.0
+    G_optimizer_type: adam
+    G_optimizer_lr: 1e-05
+    G_optimizer_clipgrad: None
+    G_scheduler_type: MultiStepLR
+    G_scheduler_milestones: [60000, 180000, 300000, 450000]
+    G_scheduler_gamma: 0.5
+    G_regularizer_orthstep: None
+    G_regularizer_clipstep: None
+    epochs: 35000
+    checkpoint_test: 35000
+    checkpoint_save: 10000
+    checkpoint_print: 3000
+    G_param_strict: False
+    manual_seed: 3713
+    F_feature_layer: 34
+    F_weights: 1.0
+    F_lossfn_type: l1
+    F_use_input_norm: True
+    F_use_range_norm: False
+    G_optimizer_reuse: False
+    E_param_strict: True
+    E_decay: 0
+  ]
+  opt_path: options/aj_experiments/train_egocast_imu_20261022.json
+  is_train: True
+  scale: 1
+  find_unused_parameters: True
+  dist: False
+  num_gpu: 3
+
+26-10-22 12:28:23.324 : Random seed: 3713
+export CUDA_VISIBLE_DEVICES=3,5,7
+number of GPUs is: 3
+LogHandlers setup!
+loading from root: /home/jmk445/datasets/egodataset/dataset
+  0%|          | 0/840 [00:00<?, ?it/s]  0%|          | 2/840 [00:00<00:51, 16.43it/s]  0%|          | 4/840 [00:00<01:23, 10.02it/s]  1%|          | 6/840 [00:00<01:04, 12.93it/s]  1%|          | 8/840 [00:00<01:16, 10.81it/s]  1%|▏         | 11/840 [00:00<00:54, 15.07it/s]  2%|▏         | 13/840 [00:01<01:12, 11.34it/s]  2%|▏         | 18/840 [00:01<00:44, 18.51it/s]  2%|▎         | 21/840 [00:01<00:39, 20.77it/s]  3%|▎         | 24/840 [00:02<01:27,  9.36it/s]  3%|▎         | 27/840 [00:02<01:10, 11.50it/s]  4%|▎         | 30/840 [00:02<01:13, 11.00it/s]  4%|▍         | 34/840 [00:02<01:11, 11.27it/s]  4%|▍         | 37/840 [00:03<01:33,  8.61it/s]  5%|▍         | 41/840 [00:03<01:07, 11.78it/s]  5%|▌         | 44/840 [00:03<01:02, 12.80it/s]  6%|▌         | 47/840 [00:03<00:56, 13.94it/s]  6%|▌         | 49/840 [00:04<01:38,  8.02it/s]  6%|▋         | 53/840 [00:04<01:09, 11.35it/s]  7%|▋         | 56/840 [00:05<01:36,  8.12it/s]  7%|▋         | 58/840 [00:05<01:28,  8.88it/s]  8%|▊         | 63/840 [00:05<00:56, 13.70it/s]  8%|▊         | 67/840 [00:05<00:46, 16.65it/s]  8%|▊         | 70/840 [00:06<01:08, 11.20it/s]  9%|▊         | 73/840 [00:06<00:58, 13.16it/s]  9%|▉         | 77/840 [00:06<00:45, 16.87it/s] 10%|▉         | 81/840 [00:06<00:37, 20.45it/s] 10%|█         | 84/840 [00:06<00:42, 17.75it/s] 10%|█         | 87/840 [00:06<00:41, 17.96it/s] 11%|█         | 90/840 [00:06<00:37, 20.05it/s] 11%|█         | 93/840 [00:07<01:07, 11.03it/s] 12%|█▏        | 97/840 [00:07<00:51, 14.35it/s] 12%|█▏        | 100/840 [00:08<01:06, 11.16it/s] 12%|█▎        | 105/840 [00:08<00:46, 15.87it/s] 13%|█▎        | 110/840 [00:08<00:35, 20.85it/s] 14%|█▎        | 114/840 [00:08<00:32, 22.28it/s] 14%|█▍        | 118/840 [00:08<00:31, 23.02it/s] 14%|█▍        | 121/840 [00:08<00:30, 23.26it/s] 15%|█▍        | 124/840 [00:08<00:34, 20.98it/s] 15%|█▌        | 128/840 [00:09<00:29, 24.50it/s] 16%|█▌        | 131/840 [00:09<00:27, 25.56it/s] 16%|█▌        | 134/840 [00:09<00:34, 20.20it/s] 16%|█▋        | 137/840 [00:10<01:11,  9.88it/s] 17%|█▋        | 141/840 [00:10<00:53, 13.08it/s] 17%|█▋        | 144/840 [00:10<00:57, 12.10it/s] 18%|█▊        | 148/840 [00:10<00:44, 15.45it/s] 18%|█▊        | 152/840 [00:10<00:36, 18.97it/s] 19%|█▊        | 156/840 [00:11<00:43, 15.86it/s] 19%|█▉        | 159/840 [00:11<00:45, 15.08it/s] 19%|█▉        | 163/840 [00:11<00:36, 18.68it/s] 20%|██        | 168/840 [00:11<00:28, 23.52it/s] 20%|██        | 172/840 [00:12<00:48, 13.88it/s] 21%|██        | 176/840 [00:12<01:12,  9.16it/s] 21%|██▏       | 180/840 [00:12<00:56, 11.68it/s] 22%|██▏       | 183/840 [00:13<00:49, 13.28it/s] 22%|██▏       | 187/840 [00:13<00:41, 15.82it/s] 23%|██▎       | 190/840 [00:13<00:42, 15.17it/s] 23%|██▎       | 194/840 [00:13<00:35, 18.27it/s] 23%|██▎       | 197/840 [00:13<00:37, 17.26it/s] 24%|██▍       | 200/840 [00:13<00:34, 18.64it/s] 24%|██▍       | 204/840 [00:14<00:29, 21.70it/s] 25%|██▍       | 207/840 [00:14<00:27, 22.63it/s] 25%|██▌       | 211/840 [00:14<00:34, 17.98it/s] 26%|██▌       | 215/840 [00:14<00:29, 21.26it/s] 26%|██▌       | 218/840 [00:14<00:27, 22.94it/s] 26%|██▋       | 221/840 [00:14<00:28, 21.99it/s] 27%|██▋       | 224/840 [00:14<00:28, 21.29it/s] 27%|██▋       | 229/840 [00:15<00:24, 24.97it/s] 28%|██▊       | 233/840 [00:15<00:22, 26.55it/s] 28%|██▊       | 236/840 [00:16<01:11,  8.42it/s] 29%|██▊       | 240/840 [00:16<00:54, 11.06it/s] 29%|██▉       | 243/840 [00:16<00:47, 12.47it/s] 30%|██▉       | 248/840 [00:16<00:34, 16.99it/s] 30%|██▉       | 251/840 [00:16<00:33, 17.37it/s] 30%|███       | 254/840 [00:17<00:32, 17.83it/s] 31%|███       | 257/840 [00:17<00:31, 18.68it/s] 31%|███       | 261/840 [00:17<00:26, 22.00it/s] 31%|███▏      | 264/840 [00:17<00:24, 23.62it/s] 32%|███▏      | 268/840 [00:17<00:20, 27.33it/s] 32%|███▏      | 272/840 [00:17<00:23, 24.57it/s] 33%|███▎      | 275/840 [00:17<00:22, 25.13it/s] 33%|███▎      | 278/840 [00:17<00:23, 24.33it/s] 33%|███▎      | 281/840 [00:18<00:22, 25.12it/s] 34%|███▍      | 284/840 [00:18<00:21, 26.14it/s] 34%|███▍      | 287/840 [00:18<00:22, 24.67it/s] 35%|███▍      | 290/840 [00:18<00:22, 24.53it/s] 35%|███▌      | 295/840 [00:18<00:19, 28.56it/s] 35%|███▌      | 298/840 [00:18<00:30, 17.65it/s] 36%|███▌      | 302/840 [00:19<00:25, 21.25it/s] 36%|███▋      | 305/840 [00:20<01:11,  7.51it/s] 37%|███▋      | 308/840 [00:20<00:59,  8.96it/s] 37%|███▋      | 310/840 [00:20<00:53,  9.93it/s] 37%|███▋      | 314/840 [00:20<00:38, 13.65it/s] 38%|███▊      | 319/840 [00:20<00:28, 18.59it/s] 38%|███▊      | 323/840 [00:20<00:23, 22.02it/s] 39%|███▉      | 327/840 [00:20<00:20, 24.59it/s] 39%|███▉      | 331/840 [00:21<00:48, 10.57it/s] 40%|███▉      | 334/840 [00:21<00:45, 11.23it/s] 40%|████      | 337/840 [00:22<00:39, 12.82it/s] 40%|████      | 340/840 [00:22<00:33, 14.78it/s] 41%|████      | 343/840 [00:22<00:36, 13.61it/s] 41%|████      | 345/840 [00:23<01:05,  7.57it/s] 41%|████▏     | 347/840 [00:23<00:56,  8.80it/s] 42%|████▏     | 350/840 [00:23<00:46, 10.54it/s] 42%|████▏     | 352/840 [00:24<01:19,  6.11it/s] 42%|████▏     | 354/840 [00:25<02:32,  3.19it/s] 42%|████▎     | 357/840 [00:25<01:43,  4.66it/s] 43%|████▎     | 359/840 [00:25<01:24,  5.72it/s] 43%|████▎     | 363/840 [00:26<00:55,  8.66it/s] 44%|████▎     | 366/840 [00:26<01:06,  7.14it/s] 44%|████▍     | 368/840 [00:26<01:01,  7.72it/s] 44%|████▍     | 371/840 [00:26<00:46, 10.12it/s] 44%|████▍     | 373/840 [00:27<00:43, 10.81it/s] 45%|████▍     | 376/840 [00:27<00:34, 13.60it/s] 45%|████▌     | 379/840 [00:27<00:29, 15.88it/s] 45%|████▌     | 382/840 [00:27<00:44, 10.28it/s] 46%|████▌     | 386/840 [00:28<00:32, 13.96it/s] 46%|████▋     | 389/840 [00:30<01:54,  3.95it/s] 47%|████▋     | 394/840 [00:30<01:10,  6.30it/s] 47%|████▋     | 397/840 [00:30<00:56,  7.79it/s] 48%|████▊     | 401/840 [00:30<00:42, 10.32it/s] 48%|████▊     | 404/840 [00:30<00:49,  8.89it/s] 49%|████▊     | 409/840 [00:31<00:33, 12.69it/s] 49%|████▉     | 415/840 [00:31<00:23, 17.90it/s] 50%|████▉     | 419/840 [00:31<00:26, 15.68it/s] 50%|█████     | 424/840 [00:31<00:20, 19.96it/s] 51%|█████     | 428/840 [00:31<00:18, 22.69it/s] 51%|█████▏    | 432/840 [00:31<00:20, 20.34it/s] 52%|█████▏    | 435/840 [00:32<00:19, 20.64it/s] 52%|█████▏    | 438/840 [00:32<00:21, 18.41it/s] 52%|█████▎    | 441/840 [00:32<00:21, 18.38it/s] 53%|█████▎    | 444/840 [00:32<00:21, 18.31it/s] 53%|█████▎    | 447/840 [00:32<00:24, 16.07it/s] 54%|█████▎    | 450/840 [00:33<00:22, 17.04it/s] 54%|█████▍    | 453/840 [00:33<00:21, 17.79it/s] 54%|█████▍    | 456/840 [00:33<00:21, 18.16it/s] 55%|█████▍    | 460/840 [00:33<00:16, 22.36it/s] 55%|█████▌    | 463/840 [00:33<00:19, 19.82it/s] 55%|█████▌    | 466/840 [00:33<00:17, 20.80it/s] 56%|█████▌    | 469/840 [00:33<00:18, 20.33it/s] 56%|█████▌    | 472/840 [00:34<00:24, 15.16it/s] 57%|█████▋    | 475/840 [00:34<00:24, 14.83it/s] 57%|█████▋    | 477/840 [00:34<00:24, 15.08it/s] 57%|█████▋    | 480/840 [00:34<00:20, 17.15it/s] 57%|█████▋    | 482/840 [00:34<00:22, 16.02it/s] 58%|█████▊    | 485/840 [00:35<00:21, 16.23it/s] 58%|█████▊    | 488/840 [00:35<00:18, 18.87it/s] 58%|█████▊    | 491/840 [00:35<00:17, 20.09it/s] 59%|█████▉    | 495/840 [00:35<00:14, 23.59it/s] 59%|█████▉    | 498/840 [00:35<00:14, 24.23it/s] 60%|█████▉    | 501/840 [00:35<00:13, 25.65it/s] 60%|██████    | 504/840 [00:35<00:13, 25.49it/s] 60%|██████    | 508/840 [00:35<00:11, 28.41it/s] 61%|██████    | 511/840 [00:38<01:20,  4.07it/s] 61%|██████▏   | 515/840 [00:38<00:55,  5.88it/s] 62%|██████▏   | 519/840 [00:38<00:39,  8.04it/s] 62%|██████▏   | 524/840 [00:38<00:27, 11.56it/s] 63%|██████▎   | 528/840 [00:39<00:32,  9.64it/s] 63%|██████▎   | 531/840 [00:39<00:27, 11.05it/s] 64%|██████▎   | 534/840 [00:39<00:24, 12.70it/s] 64%|██████▍   | 539/840 [00:39<00:17, 17.22it/s] 65%|██████▍   | 544/840 [00:39<00:13, 21.76it/s] 65%|██████▌   | 548/840 [00:40<00:17, 16.73it/s] 66%|██████▌   | 553/840 [00:40<00:14, 20.19it/s] 66%|██████▋   | 557/840 [00:40<00:12, 23.31it/s] 67%|██████▋   | 561/840 [00:40<00:16, 16.43it/s] 67%|██████▋   | 564/840 [00:41<00:23, 11.97it/s] 68%|██████▊   | 569/840 [00:41<00:16, 16.11it/s] 68%|██████▊   | 572/840 [00:41<00:15, 17.11it/s] 68%|██████▊   | 575/840 [00:41<00:13, 19.15it/s] 69%|██████▉   | 579/840 [00:41<00:11, 22.89it/s] 69%|██████▉   | 583/840 [00:41<00:10, 24.71it/s] 70%|██████▉   | 587/840 [00:41<00:09, 26.18it/s] 70%|███████   | 591/840 [00:42<00:13, 19.05it/s] 71%|███████   | 594/840 [00:42<00:11, 20.62it/s] 71%|███████   | 598/840 [00:42<00:11, 21.06it/s] 72%|███████▏  | 601/840 [00:42<00:13, 17.46it/s] 72%|███████▏  | 604/840 [00:42<00:12, 18.94it/s] 72%|███████▏  | 607/840 [00:43<00:11, 19.43it/s] 73%|███████▎  | 611/840 [00:43<00:09, 23.08it/s] 73%|███████▎  | 614/840 [00:43<00:09, 23.33it/s] 74%|███████▎  | 619/840 [00:43<00:07, 28.35it/s] 74%|███████▍  | 623/840 [00:43<00:11, 18.31it/s] 75%|███████▍  | 628/840 [00:43<00:09, 22.51it/s] 75%|███████▌  | 632/840 [00:44<00:08, 25.10it/s] 76%|███████▌  | 636/840 [00:44<00:07, 27.61it/s] 76%|███████▌  | 640/840 [00:44<00:13, 15.29it/s] 77%|███████▋  | 644/840 [00:44<00:10, 18.41it/s] 77%|███████▋  | 647/840 [00:45<00:10, 17.92it/s] 77%|███████▋  | 650/840 [00:45<00:09, 19.58it/s] 78%|███████▊  | 653/840 [00:45<00:09, 20.51it/s] 78%|███████▊  | 656/840 [00:47<00:52,  3.53it/s] 79%|███████▊  | 660/840 [00:48<00:35,  5.11it/s] 79%|███████▉  | 663/840 [00:48<00:28,  6.29it/s] 79%|███████▉  | 666/840 [00:48<00:21,  8.02it/s] 80%|███████▉  | 670/840 [00:48<00:15, 11.02it/s] 80%|████████  | 674/840 [00:48<00:11, 14.16it/s] 81%|████████  | 677/840 [00:48<00:12, 13.17it/s] 81%|████████  | 680/840 [00:49<00:10, 14.97it/s] 81%|████████▏ | 684/840 [00:49<00:09, 16.62it/s] 82%|████████▏ | 687/840 [00:49<00:10, 14.61it/s] 82%|████████▏ | 692/840 [00:49<00:07, 19.82it/s] 83%|████████▎ | 695/840 [00:49<00:07, 20.29it/s] 83%|████████▎ | 699/840 [00:49<00:05, 23.99it/s] 84%|████████▎ | 702/840 [00:49<00:05, 24.18it/s] 84%|████████▍ | 707/840 [00:50<00:04, 28.94it/s] 85%|████████▍ | 711/840 [00:50<00:06, 20.68it/s] 85%|████████▌ | 714/840 [00:50<00:05, 21.23it/s] 85%|████████▌ | 717/840 [00:50<00:07, 15.52it/s] 86%|████████▌ | 720/840 [00:51<00:07, 16.12it/s] 86%|████████▌ | 723/840 [00:51<00:06, 17.64it/s] 87%|████████▋ | 728/840 [00:51<00:04, 23.45it/s] 87%|████████▋ | 731/840 [00:51<00:05, 20.47it/s] 88%|████████▊ | 735/840 [00:51<00:08, 13.05it/s] 88%|████████▊ | 739/840 [00:52<00:08, 11.98it/s] 88%|████████▊ | 741/840 [00:52<00:09,  9.91it/s] 89%|████████▊ | 745/840 [00:52<00:07, 13.14it/s] 89%|████████▉ | 749/840 [00:52<00:05, 16.57it/s] 90%|████████▉ | 754/840 [00:53<00:03, 21.90it/s] 90%|█████████ | 758/840 [00:53<00:05, 14.81it/s] 91%|█████████ | 763/840 [00:53<00:04, 19.20it/s] 91%|█████████▏| 767/840 [00:54<00:05, 12.95it/s] 92%|█████████▏| 770/840 [00:54<00:05, 12.44it/s] 92%|█████████▏| 774/840 [00:54<00:04, 15.28it/s] 93%|█████████▎| 778/840 [00:54<00:03, 18.58it/s] 93%|█████████▎| 781/840 [00:54<00:02, 19.68it/s] 93%|█████████▎| 785/840 [00:55<00:02, 18.76it/s] 94%|█████████▍| 789/840 [00:55<00:02, 17.87it/s] 94%|█████████▍| 792/840 [00:55<00:02, 17.27it/s] 95%|█████████▍| 796/840 [00:55<00:02, 20.49it/s] 95%|█████████▌| 801/840 [00:55<00:01, 23.00it/s] 96%|█████████▌| 804/840 [00:56<00:02, 12.05it/s] 96%|█████████▌| 807/840 [00:56<00:03, 10.89it/s] 97%|█████████▋| 812/840 [00:56<00:01, 14.82it/s] 97%|█████████▋| 815/840 [01:00<00:07,  3.21it/s] 98%|█████████▊| 819/840 [01:00<00:04,  4.42it/s] 98%|█████████▊| 823/840 [01:00<00:03,  5.09it/s] 98%|█████████▊| 826/840 [01:01<00:02,  5.70it/s] 99%|█████████▊| 829/840 [01:01<00:01,  7.17it/s] 99%|█████████▉| 831/840 [01:01<00:01,  6.78it/s] 99%|█████████▉| 834/840 [01:01<00:00,  8.83it/s]100%|█████████▉| 839/840 [01:01<00:00, 13.19it/s]100%|██████████| 840/840 [01:01<00:00, 13.57it/s]
+26-10-22 12:29:26.256 : Number of train images: 822, iters: 4
+Dataset lenght: 822
+Split: train
+No Manually: 0
+No camera: 0
+No camera list: []
+Dataset [Dataset_EgoExo_images - train_dataset] is created.
+loading from root: /home/jmk445/datasets/egodataset/dataset
+  0%|          | 0/216 [00:00<?, ?it/s]  2%|▏         | 4/216 [00:00<00:05, 37.28it/s]  4%|▎         | 8/216 [00:00<00:08, 25.66it/s]  6%|▌         | 13/216 [00:00<00:06, 31.15it/s]  8%|▊         | 17/216 [00:00<00:06, 31.96it/s] 10%|▉         | 21/216 [00:00<00:06, 31.56it/s] 12%|█▏        | 25/216 [00:00<00:06, 29.18it/s] 13%|█▎        | 28/216 [00:00<00:06, 28.68it/s] 14%|█▍        | 31/216 [00:01<00:06, 27.16it/s] 16%|█▌        | 35/216 [00:01<00:06, 29.20it/s] 18%|█▊        | 38/216 [00:01<00:06, 27.83it/s] 19%|█▉        | 42/216 [00:01<00:05, 30.37it/s] 21%|██▏       | 46/216 [00:01<00:05, 32.28it/s] 23%|██▎       | 50/216 [00:01<00:05, 30.89it/s] 25%|██▌       | 54/216 [00:01<00:05, 30.51it/s] 27%|██▋       | 58/216 [00:01<00:05, 31.48it/s] 29%|██▊       | 62/216 [00:02<00:05, 29.44it/s] 30%|███       | 65/216 [00:02<00:05, 28.93it/s] 32%|███▏      | 70/216 [00:02<00:04, 31.91it/s] 34%|███▍      | 74/216 [00:02<00:06, 23.64it/s] 37%|███▋      | 79/216 [00:02<00:04, 27.91it/s] 38%|███▊      | 83/216 [00:02<00:04, 29.34it/s] 41%|████      | 88/216 [00:02<00:04, 30.23it/s] 43%|████▎     | 92/216 [00:03<00:03, 31.55it/s] 44%|████▍     | 96/216 [00:03<00:06, 18.02it/s] 46%|████▌     | 99/216 [00:04<00:09, 12.35it/s] 47%|████▋     | 101/216 [00:04<00:10, 10.78it/s] 48%|████▊     | 104/216 [00:04<00:08, 12.89it/s] 49%|████▉     | 106/216 [00:04<00:08, 13.68it/s] 51%|█████     | 110/216 [00:04<00:05, 17.72it/s] 53%|█████▎    | 114/216 [00:04<00:04, 21.57it/s] 54%|█████▍    | 117/216 [00:04<00:05, 19.49it/s] 56%|█████▋    | 122/216 [00:05<00:03, 24.48it/s] 58%|█████▊    | 126/216 [00:05<00:03, 25.91it/s] 60%|█████▉    | 129/216 [00:05<00:03, 23.18it/s] 62%|██████▏   | 133/216 [00:05<00:03, 26.55it/s] 63%|██████▎   | 137/216 [00:05<00:03, 24.89it/s] 65%|██████▌   | 141/216 [00:05<00:02, 27.52it/s] 68%|██████▊   | 146/216 [00:05<00:02, 30.51it/s] 69%|██████▉   | 150/216 [00:06<00:04, 15.68it/s] 71%|███████▏  | 154/216 [00:10<00:20,  2.99it/s] 73%|███████▎  | 157/216 [00:10<00:15,  3.75it/s] 74%|███████▎  | 159/216 [00:11<00:14,  3.87it/s] 75%|███████▍  | 161/216 [00:11<00:13,  4.06it/s] 76%|███████▌  | 164/216 [00:11<00:09,  5.40it/s] 77%|███████▋  | 167/216 [00:11<00:07,  6.36it/s] 79%|███████▉  | 171/216 [00:11<00:04,  9.15it/s] 81%|████████  | 175/216 [00:12<00:03, 12.08it/s] 82%|████████▏ | 178/216 [00:12<00:02, 13.58it/s] 85%|████████▍ | 183/216 [00:12<00:01, 18.38it/s] 86%|████████▌ | 186/216 [00:12<00:01, 19.42it/s] 88%|████████▊ | 189/216 [00:12<00:01, 20.51it/s] 89%|████████▉ | 192/216 [00:13<00:01, 12.85it/s] 90%|█████████ | 195/216 [00:13<00:01, 14.62it/s] 92%|█████████▏| 198/216 [00:13<00:01, 16.70it/s] 94%|█████████▍| 203/216 [00:13<00:00, 22.11it/s] 96%|█████████▌| 207/216 [00:13<00:00, 24.48it/s] 97%|█████████▋| 210/216 [00:13<00:00, 24.32it/s] 99%|█████████▊| 213/216 [00:14<00:00, 17.70it/s]100%|██████████| 216/216 [00:14<00:00, 15.31it/s]
+/home/jmk445/anaconda3/envs/egocast/lib/python3.11/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/home/jmk445/anaconda3/envs/egocast/lib/python3.11/site-packages/torch/nn/modules/transformer.py:385: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.self_attn.batch_first was not True(use batch_first for better inference performance)
+  warnings.warn(
+26-10-22 12:29:41.315 : 
+Networks name: EgoCast
+Params number: 4123313
+Net structure:
+EgoCast(
+  (linear_embedding): Linear(in_features=3, out_features=256, bias=True)
+  (transformer_encoder): TransformerEncoder(
+    (layers): ModuleList(
+      (0-2): 3 x TransformerEncoderLayer(
+        (self_attn): MultiheadAttention(
+          (out_proj): NonDynamicallyQuantizableLinear(in_features=256, out_features=256, bias=True)
+        )
+        (linear1): Linear(in_features=256, out_features=2048, bias=True)
+        (dropout): Dropout(p=0.1, inplace=False)
+        (linear2): Linear(in_features=2048, out_features=256, bias=True)
+        (norm1): LayerNorm((256,), eps=1e-05, elementwise_affine=True)
+        (norm2): LayerNorm((256,), eps=1e-05, elementwise_affine=True)
+        (dropout1): Dropout(p=0.1, inplace=False)
+        (dropout2): Dropout(p=0.1, inplace=False)
+      )
+    )
+  )
+  (stabilizer): Sequential(
+    (0): Linear(in_features=256, out_features=256, bias=True)
+    (1): ReLU()
+    (2): Linear(in_features=256, out_features=51, bias=True)
+  )
+  (joint_rotation_decoder): Sequential(
+    (0): Linear(in_features=256, out_features=256, bias=True)
+    (1): ReLU()
+    (2): Linear(in_features=256, out_features=126, bias=True)
+  )
+)
+
+26-10-22 12:29:41.364 : 
+ |  mean  |  min   |  max   |  std   || shape               
+ |  0.003 | -0.200 |  0.200 |  0.132 | torch.Size([256, 3]) || linear_embedding.weight
+ | -0.031 | -0.577 |  0.576 |  0.357 | torch.Size([256]) || linear_embedding.bias
+ |  0.000 | -0.077 |  0.077 |  0.044 | torch.Size([768, 256]) || transformer_encoder.layers.0.self_attn.in_proj_weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([768]) || transformer_encoder.layers.0.self_attn.in_proj_bias
+ |  0.000 | -0.076 |  0.073 |  0.018 | torch.Size([256, 256]) || transformer_encoder.layers.0.self_attn.out_proj.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.0.self_attn.out_proj.bias
+ | -0.000 | -0.078 |  0.084 |  0.018 | torch.Size([2048, 256]) || transformer_encoder.layers.0.linear1.weight
+ | -0.001 | -0.062 |  0.062 |  0.036 | torch.Size([2048]) || transformer_encoder.layers.0.linear1.bias
+ | -0.000 | -0.029 |  0.030 |  0.006 | torch.Size([256, 2048]) || transformer_encoder.layers.0.linear2.weight
+ | -0.000 | -0.022 |  0.022 |  0.013 | torch.Size([256]) || transformer_encoder.layers.0.linear2.bias
+ |  1.000 |  1.000 |  1.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.0.norm1.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.0.norm1.bias
+ |  1.000 |  1.000 |  1.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.0.norm2.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.0.norm2.bias
+ |  0.000 | -0.077 |  0.077 |  0.044 | torch.Size([768, 256]) || transformer_encoder.layers.1.self_attn.in_proj_weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([768]) || transformer_encoder.layers.1.self_attn.in_proj_bias
+ | -0.000 | -0.079 |  0.078 |  0.018 | torch.Size([256, 256]) || transformer_encoder.layers.1.self_attn.out_proj.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.1.self_attn.out_proj.bias
+ |  0.000 | -0.083 |  0.086 |  0.018 | torch.Size([2048, 256]) || transformer_encoder.layers.1.linear1.weight
+ | -0.001 | -0.062 |  0.062 |  0.036 | torch.Size([2048]) || transformer_encoder.layers.1.linear1.bias
+ |  0.000 | -0.028 |  0.029 |  0.006 | torch.Size([256, 2048]) || transformer_encoder.layers.1.linear2.weight
+ | -0.000 | -0.022 |  0.022 |  0.013 | torch.Size([256]) || transformer_encoder.layers.1.linear2.bias
+ |  1.000 |  1.000 |  1.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.1.norm1.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.1.norm1.bias
+ |  1.000 |  1.000 |  1.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.1.norm2.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.1.norm2.bias
+ |  0.000 | -0.077 |  0.077 |  0.044 | torch.Size([768, 256]) || transformer_encoder.layers.2.self_attn.in_proj_weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([768]) || transformer_encoder.layers.2.self_attn.in_proj_bias
+ | -0.000 | -0.071 |  0.077 |  0.018 | torch.Size([256, 256]) || transformer_encoder.layers.2.self_attn.out_proj.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.2.self_attn.out_proj.bias
+ |  0.000 | -0.090 |  0.081 |  0.018 | torch.Size([2048, 256]) || transformer_encoder.layers.2.linear1.weight
+ | -0.001 | -0.062 |  0.062 |  0.036 | torch.Size([2048]) || transformer_encoder.layers.2.linear1.bias
+ |  0.000 | -0.030 |  0.030 |  0.006 | torch.Size([256, 2048]) || transformer_encoder.layers.2.linear2.weight
+ | -0.000 | -0.022 |  0.022 |  0.013 | torch.Size([256]) || transformer_encoder.layers.2.linear2.bias
+ |  1.000 |  1.000 |  1.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.2.norm1.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.2.norm1.bias
+ |  1.000 |  1.000 |  1.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.2.norm2.weight
+ |  0.000 |  0.000 |  0.000 |  0.000 | torch.Size([256]) || transformer_encoder.layers.2.norm2.bias
+ | -0.000 | -0.077 |  0.073 |  0.018 | torch.Size([256, 256]) || stabilizer.0.weight
+ | -0.001 | -0.062 |  0.062 |  0.036 | torch.Size([256]) || stabilizer.0.bias
+ | -0.000 | -0.069 |  0.068 |  0.018 | torch.Size([51, 256]) || stabilizer.2.weight
+ | -0.000 | -0.062 |  0.062 |  0.037 | torch.Size([51]) || stabilizer.2.bias
+ | -0.000 | -0.076 |  0.072 |  0.018 | torch.Size([256, 256]) || joint_rotation_decoder.0.weight
+ |  0.000 | -0.062 |  0.062 |  0.038 | torch.Size([256]) || joint_rotation_decoder.0.bias
+ |  0.000 | -0.072 |  0.073 |  0.018 | torch.Size([126, 256]) || joint_rotation_decoder.2.weight
+ |  0.005 | -0.062 |  0.061 |  0.039 | torch.Size([126]) || joint_rotation_decoder.2.bias
+
+/home/jmk445/anaconda3/envs/egocast/lib/python3.11/site-packages/torch/nn/modules/linear.py:125: UserWarning: Attempting to run cuBLAS, but there was no current CUDA context! Attempting to set the primary context... (Triggered internally at /pytorch/aten/src/ATen/cuda/CublasHandlePool.cpp:180.)
+  return F.linear(input, self.weight, self.bias)
+/home/jmk445/anaconda3/envs/egocast/lib/python3.11/site-packages/torch/optim/lr_scheduler.py:243: UserWarning: The epoch parameter in `scheduler.step()` was not necessary and is being deprecated where possible. Please use `scheduler.step()` to step the scheduler. During the deprecation, if epoch is different from None, the closed form is used instead of the new chainable form, where available. Please open an issue if you are unable to replicate your use case: https://github.com/pytorch/pytorch/issues/new/choose.
+  warnings.warn(EPOCH_DEPRECATION_WARNING, UserWarning)
+/home/jmk445/anaconda3/envs/egocast/lib/python3.11/site-packages/torch/optim/lr_scheduler.py:597: UserWarning: To get the last learning rate computed by the scheduler, please use `get_last_lr()`.
+  _warn_get_lr_called_within_step(self)
+26-10-22 12:36:52.800 : <epoch:999, iter:   3,000, lr:1.000e-05> total_loss: 8.485e-02 global_orientation_loss: 8.485e-02 train_step: 3.000e+03 
+26-10-22 12:44:13.843 : <epoch:1999, iter:   6,000, lr:1.000e-05> total_loss: 8.448e-02 global_orientation_loss: 8.448e-02 train_step: 6.000e+03 
+26-10-22 12:52:48.341 : <epoch:2999, iter:   9,000, lr:1.000e-05> total_loss: 8.417e-02 global_orientation_loss: 8.417e-02 train_step: 9.000e+03 
+26-10-22 12:55:38.194 : Saving the model.
+26-10-22 13:01:10.210 : <epoch:3999, iter:  12,000, lr:1.000e-05> total_loss: 7.734e-02 global_orientation_loss: 7.734e-02 train_step: 1.200e+04 
+26-10-22 13:09:51.607 : <epoch:4999, iter:  15,000, lr:1.000e-05> total_loss: 7.898e-02 global_orientation_loss: 7.898e-02 train_step: 1.500e+04 
+26-10-22 13:18:21.771 : <epoch:5999, iter:  18,000, lr:1.000e-05> total_loss: 7.656e-02 global_orientation_loss: 7.656e-02 train_step: 1.800e+04 
+26-10-22 13:24:06.850 : Saving the model.
+26-10-22 13:26:49.873 : <epoch:6999, iter:  21,000, lr:1.000e-05> total_loss: 7.622e-02 global_orientation_loss: 7.622e-02 train_step: 2.100e+04 
+26-10-22 13:35:23.235 : <epoch:7999, iter:  24,000, lr:1.000e-05> total_loss: 7.633e-02 global_orientation_loss: 7.633e-02 train_step: 2.400e+04 
+26-10-22 13:44:07.348 : <epoch:8999, iter:  27,000, lr:1.000e-05> total_loss: 7.696e-02 global_orientation_loss: 7.696e-02 train_step: 2.700e+04 
+26-10-22 13:52:47.139 : <epoch:9999, iter:  30,000, lr:1.000e-05> total_loss: 7.061e-02 global_orientation_loss: 7.061e-02 train_step: 3.000e+04 
+26-10-22 13:52:47.140 : Saving the model.
+26-10-22 14:01:07.836 : <epoch:10999, iter:  33,000, lr:1.000e-05> total_loss: 7.189e-02 global_orientation_loss: 7.189e-02 train_step: 3.300e+04 
+Dataset lenght: 216
+Split: val
+No Manually: 0
+No camera: 0
+No camera list: []
+Dataset [Dataset_EgoExo_images - test_dataset] is created.
+Initialization method [kaiming_normal + uniform], gain is [0.20]
+Training model [ModelEgoCast] is created.
+26-10-22 14:07:12.138 : testing the sample 0/216
+26-10-22 14:07:12.417 : testing the sample 1/216
+26-10-22 14:07:12.498 : testing the sample 2/216
+26-10-22 14:07:12.579 : testing the sample 3/216
+26-10-22 14:07:12.666 : testing the sample 4/216
+26-10-22 14:07:12.779 : testing the sample 5/216
+26-10-22 14:07:12.894 : testing the sample 6/216
+26-10-22 14:07:12.982 : testing the sample 7/216
+26-10-22 14:07:13.072 : testing the sample 8/216
+26-10-22 14:07:13.154 : testing the sample 9/216
+26-10-22 14:07:13.241 : testing the sample 10/216
+26-10-22 14:07:13.325 : testing the sample 11/216
+26-10-22 14:07:13.415 : testing the sample 12/216
+26-10-22 14:07:13.499 : testing the sample 13/216
+26-10-22 14:07:13.583 : testing the sample 14/216
+26-10-22 14:07:13.667 : testing the sample 15/216
+26-10-22 14:07:13.749 : testing the sample 16/216
+26-10-22 14:07:13.837 : testing the sample 17/216
+26-10-22 14:07:13.918 : testing the sample 18/216
+26-10-22 14:07:14.002 : testing the sample 19/216
+26-10-22 14:07:14.090 : testing the sample 20/216
+26-10-22 14:07:14.176 : testing the sample 21/216
+26-10-22 14:07:14.261 : testing the sample 22/216
+26-10-22 14:07:14.351 : testing the sample 23/216
+26-10-22 14:07:14.436 : testing the sample 24/216
+26-10-22 14:07:14.516 : testing the sample 25/216
+26-10-22 14:07:14.605 : testing the sample 26/216
+26-10-22 14:07:14.691 : testing the sample 27/216
+26-10-22 14:07:14.780 : testing the sample 28/216
+26-10-22 14:07:14.868 : testing the sample 29/216
+26-10-22 14:07:14.951 : testing the sample 30/216
+26-10-22 14:07:15.037 : testing the sample 31/216
+26-10-22 14:07:15.120 : testing the sample 32/216
+26-10-22 14:07:15.205 : testing the sample 33/216
+26-10-22 14:07:15.288 : testing the sample 34/216
+26-10-22 14:07:15.381 : testing the sample 35/216
+26-10-22 14:07:15.397 : testing the sample 36/216
+26-10-22 14:07:15.491 : testing the sample 37/216
+26-10-22 14:07:15.582 : testing the sample 38/216
+26-10-22 14:07:15.671 : testing the sample 39/216
+26-10-22 14:07:15.757 : testing the sample 40/216
+26-10-22 14:07:15.847 : testing the sample 41/216
+26-10-22 14:07:15.935 : testing the sample 42/216
+26-10-22 14:07:16.031 : testing the sample 43/216
+26-10-22 14:07:16.127 : testing the sample 44/216
+26-10-22 14:07:16.216 : testing the sample 45/216
+26-10-22 14:07:16.298 : testing the sample 46/216
+26-10-22 14:07:16.387 : testing the sample 47/216
+26-10-22 14:07:16.473 : testing the sample 48/216
+26-10-22 14:07:16.569 : testing the sample 49/216
+26-10-22 14:07:16.648 : testing the sample 50/216
+26-10-22 14:07:16.734 : testing the sample 51/216
+26-10-22 14:07:16.821 : testing the sample 52/216
+26-10-22 14:07:16.905 : testing the sample 53/216
+26-10-22 14:07:16.994 : testing the sample 54/216
+26-10-22 14:07:17.075 : testing the sample 55/216
+26-10-22 14:07:17.160 : testing the sample 56/216
+26-10-22 14:07:17.243 : testing the sample 57/216
+26-10-22 14:07:17.327 : testing the sample 58/216
+26-10-22 14:07:17.410 : testing the sample 59/216
+26-10-22 14:07:17.498 : testing the sample 60/216
+26-10-22 14:07:17.583 : testing the sample 61/216
+26-10-22 14:07:17.666 : testing the sample 62/216
+26-10-22 14:07:17.747 : testing the sample 63/216
+26-10-22 14:07:17.829 : testing the sample 64/216
+26-10-22 14:07:17.913 : testing the sample 65/216
+26-10-22 14:07:18.000 : testing the sample 66/216
+26-10-22 14:07:18.083 : testing the sample 67/216
+26-10-22 14:07:18.166 : testing the sample 68/216
+26-10-22 14:07:18.264 : testing the sample 69/216
+26-10-22 14:07:18.375 : testing the sample 70/216
+26-10-22 14:07:18.460 : testing the sample 71/216
+26-10-22 14:07:18.558 : testing the sample 72/216
+26-10-22 14:07:18.640 : testing the sample 73/216
+26-10-22 14:07:18.726 : testing the sample 74/216
+26-10-22 14:07:18.811 : testing the sample 75/216
+26-10-22 14:07:18.894 : testing the sample 76/216
+26-10-22 14:07:18.980 : testing the sample 77/216
+26-10-22 14:07:19.062 : testing the sample 78/216
+26-10-22 14:07:19.145 : testing the sample 79/216
+26-10-22 14:07:19.225 : testing the sample 80/216
+26-10-22 14:07:19.310 : testing the sample 81/216
+26-10-22 14:07:19.395 : testing the sample 82/216
+26-10-22 14:07:19.480 : testing the sample 83/216
+26-10-22 14:07:19.564 : testing the sample 84/216
+26-10-22 14:07:19.647 : testing the sample 85/216
+26-10-22 14:07:19.681 : testing the sample 86/216
+26-10-22 14:07:19.766 : testing the sample 87/216
+26-10-22 14:07:19.860 : testing the sample 88/216
+26-10-22 14:07:19.957 : testing the sample 89/216
+26-10-22 14:07:20.062 : testing the sample 90/216
+26-10-22 14:07:20.169 : testing the sample 91/216
+26-10-22 14:07:20.270 : testing the sample 92/216
+26-10-22 14:07:20.365 : testing the sample 93/216
+26-10-22 14:07:20.468 : testing the sample 94/216
+26-10-22 14:07:20.608 : testing the sample 95/216
+26-10-22 14:07:20.726 : testing the sample 96/216
+26-10-22 14:07:20.937 : testing the sample 97/216
+26-10-22 14:07:21.023 : testing the sample 98/216
+26-10-22 14:07:21.114 : testing the sample 99/216
+26-10-22 14:07:21.220 : testing the sample 100/216
+26-10-22 14:07:21.305 : testing the sample 101/216
+26-10-22 14:07:21.413 : testing the sample 102/216
+26-10-22 14:07:21.506 : testing the sample 103/216
+26-10-22 14:07:21.595 : testing the sample 104/216
+26-10-22 14:07:21.682 : testing the sample 105/216
+26-10-22 14:07:21.766 : testing the sample 106/216
+26-10-22 14:07:21.850 : testing the sample 107/216
+26-10-22 14:07:21.935 : testing the sample 108/216
+26-10-22 14:07:22.051 : testing the sample 109/216
+26-10-22 14:07:22.136 : testing the sample 110/216
+26-10-22 14:07:22.217 : testing the sample 111/216
+26-10-22 14:07:22.298 : testing the sample 112/216
+26-10-22 14:07:22.382 : testing the sample 113/216
+26-10-22 14:07:22.466 : testing the sample 114/216
+26-10-22 14:07:22.550 : testing the sample 115/216
+26-10-22 14:07:22.645 : testing the sample 116/216
+26-10-22 14:07:22.734 : testing the sample 117/216
+26-10-22 14:07:22.821 : testing the sample 118/216
+26-10-22 14:07:22.904 : testing the sample 119/216
+26-10-22 14:07:22.987 : testing the sample 120/216
+26-10-22 14:07:23.092 : testing the sample 121/216
+26-10-22 14:07:23.190 : testing the sample 122/216
+26-10-22 14:07:23.293 : testing the sample 123/216
+26-10-22 14:07:23.377 : testing the sample 124/216
+26-10-22 14:07:23.469 : testing the sample 125/216
+26-10-22 14:07:23.555 : testing the sample 126/216
+26-10-22 14:07:23.642 : testing the sample 127/216
+26-10-22 14:07:23.741 : testing the sample 128/216
+26-10-22 14:07:23.827 : testing the sample 129/216
+26-10-22 14:07:23.910 : testing the sample 130/216
+26-10-22 14:07:23.991 : testing the sample 131/216
+26-10-22 14:07:24.077 : testing the sample 132/216
+26-10-22 14:07:24.164 : testing the sample 133/216
+26-10-22 14:07:24.251 : testing the sample 134/216
+26-10-22 14:07:24.347 : testing the sample 135/216
+26-10-22 14:07:24.447 : testing the sample 136/216
+26-10-22 14:07:24.547 : testing the sample 137/216
+26-10-22 14:07:24.632 : testing the sample 138/216
+26-10-22 14:07:24.714 : testing the sample 139/216
+26-10-22 14:07:24.801 : testing the sample 140/216
+26-10-22 14:07:24.895 : testing the sample 141/216
+26-10-22 14:07:24.986 : testing the sample 142/216
+26-10-22 14:07:25.073 : testing the sample 143/216
+26-10-22 14:07:25.155 : testing the sample 144/216
+26-10-22 14:07:25.237 : testing the sample 145/216
+26-10-22 14:07:25.318 : testing the sample 146/216
+26-10-22 14:07:25.404 : testing the sample 147/216
+26-10-22 14:07:25.490 : testing the sample 148/216
+26-10-22 14:07:25.622 : testing the sample 149/216
+26-10-22 14:07:25.770 : testing the sample 150/216
+26-10-22 14:07:25.868 : testing the sample 151/216
+26-10-22 14:07:25.950 : testing the sample 152/216
+26-10-22 14:07:26.071 : testing the sample 153/216
+26-10-22 14:07:26.187 : testing the sample 154/216
+26-10-22 14:07:26.295 : testing the sample 155/216
+26-10-22 14:07:26.376 : testing the sample 156/216
+26-10-22 14:07:26.478 : testing the sample 157/216
+26-10-22 14:07:26.604 : testing the sample 158/216
+26-10-22 14:07:26.698 : testing the sample 159/216
+26-10-22 14:07:26.820 : testing the sample 160/216
+26-10-22 14:07:26.902 : testing the sample 161/216
+26-10-22 14:07:26.989 : testing the sample 162/216
+26-10-22 14:07:27.072 : testing the sample 163/216
+26-10-22 14:07:27.165 : testing the sample 164/216
+26-10-22 14:07:27.249 : testing the sample 165/216
+26-10-22 14:07:27.335 : testing the sample 166/216
+26-10-22 14:07:27.429 : testing the sample 167/216
+26-10-22 14:07:27.514 : testing the sample 168/216
+26-10-22 14:07:27.598 : testing the sample 169/216
+26-10-22 14:07:27.683 : testing the sample 170/216
+26-10-22 14:07:27.767 : testing the sample 171/216
+26-10-22 14:07:27.853 : testing the sample 172/216
+26-10-22 14:07:27.938 : testing the sample 173/216
+26-10-22 14:07:28.023 : testing the sample 174/216
+26-10-22 14:07:28.112 : testing the sample 175/216
+26-10-22 14:07:28.213 : testing the sample 176/216
+26-10-22 14:07:28.313 : testing the sample 177/216
+26-10-22 14:07:28.425 : testing the sample 178/216
+26-10-22 14:07:28.507 : testing the sample 179/216
+26-10-22 14:07:28.594 : testing the sample 180/216
+26-10-22 14:07:28.675 : testing the sample 181/216
+26-10-22 14:07:28.759 : testing the sample 182/216
+26-10-22 14:07:28.863 : testing the sample 183/216
+26-10-22 14:07:28.943 : testing the sample 184/216
+26-10-22 14:07:29.033 : testing the sample 185/216
+26-10-22 14:07:29.116 : testing the sample 186/216
+26-10-22 14:07:29.200 : testing the sample 187/216
+26-10-22 14:07:29.286 : testing the sample 188/216
+26-10-22 14:07:29.373 : testing the sample 189/216
+26-10-22 14:07:29.456 : testing the sample 190/216
+26-10-22 14:07:29.552 : testing the sample 191/216
+26-10-22 14:07:29.668 : testing the sample 192/216
+26-10-22 14:07:29.770 : testing the sample 193/216
+26-10-22 14:07:29.856 : testing the sample 194/216
+26-10-22 14:07:29.945 : testing the sample 195/216
+26-10-22 14:07:30.032 : testing the sample 196/216
+26-10-22 14:07:30.116 : testing the sample 197/216
+26-10-22 14:07:30.199 : testing the sample 198/216
+26-10-22 14:07:30.292 : testing the sample 199/216
+26-10-22 14:07:30.374 : testing the sample 200/216
+26-10-22 14:07:30.460 : testing the sample 201/216
+26-10-22 14:07:30.547 : testing the sample 202/216
+26-10-22 14:07:30.629 : testing the sample 203/216
+26-10-22 14:07:30.713 : testing the sample 204/216
+26-10-22 14:07:30.814 : testing the sample 205/216
+26-10-22 14:07:30.912 : testing the sample 206/216
+26-10-22 14:07:30.999 : testing the sample 207/216
+26-10-22 14:07:31.089 : testing the sample 208/216
+26-10-22 14:07:31.174 : testing the sample 209/216
+26-10-22 14:07:31.257 : testing the sample 210/216
+26-10-22 14:07:31.339 : testing the sample 211/216
+26-10-22 14:07:31.439 : testing the sample 212/216
+26-10-22 14:07:31.526 : testing the sample 213/216
+26-10-22 14:07:31.610 : testing the sample 214/216
+26-10-22 14:07:31.689 : testing the sample 215/216
+26-10-22 14:07:43.591 : <epoch:11666, iter:  35,000, Task: Cooking, Samples: 9, MPJPE[cm]: 11.41565, baseline MPJPE[cm]: 154.28673, MPJVE [cm/s]: 297.79156
+
+26-10-22 14:07:43.592 : <epoch:11666, iter:  35,000, Task: Health, Samples: 29, MPJPE[cm]: 11.17094, baseline MPJPE[cm]: 259.48642, MPJVE [cm/s]: 193.41035
+
+26-10-22 14:07:43.593 : <epoch:11666, iter:  35,000, Task: Bike repair, Samples: 24, MPJPE[cm]: 25.49454, baseline MPJPE[cm]: 182.76260, MPJVE [cm/s]: 206.11336
+
+26-10-22 14:07:43.594 : <epoch:11666, iter:  35,000, Task: Music, Samples: 11, MPJPE[cm]: 19.01500, baseline MPJPE[cm]: 192.04315, MPJVE [cm/s]: 211.62491
+
+26-10-22 14:07:43.595 : <epoch:11666, iter:  35,000, Task: Basketball, Samples: 55, MPJPE[cm]: 18.46916, baseline MPJPE[cm]: 570.70902, MPJVE [cm/s]: 169.72415
+
+26-10-22 14:07:43.596 : <epoch:11666, iter:  35,000, Task: Soccer, Samples: 7, MPJPE[cm]: 42.37332, baseline MPJPE[cm]: 469.35259, MPJVE [cm/s]: 359.03677
+
+26-10-22 14:07:43.596 : <epoch:11666, iter:  35,000, Task: Dance, Samples: 81, MPJPE[cm]: 22.68365, baseline MPJPE[cm]: 247.00593, MPJVE [cm/s]: 123.11547
+
+26-10-22 14:07:43.603 : <epoch:11666, iter:  35,000, Average positional error [cm]: 20.35891, Average velocity error [cm/s]: 173.07431, Positional error baseline [cm/s]: 324.51115
+
+26-10-22 14:10:50.682 : <epoch:11999, iter:  36,000, lr:1.000e-05> total_loss: 7.146e-02 global_orientation_loss: 7.146e-02 train_step: 3.600e+04 
+26-10-22 14:20:56.134 : <epoch:12999, iter:  39,000, lr:1.000e-05> total_loss: 6.962e-02 global_orientation_loss: 6.962e-02 train_step: 3.900e+04 
+26-10-22 14:24:21.279 : Saving the model.
+26-10-22 14:31:29.148 : <epoch:13999, iter:  42,000, lr:1.000e-05> total_loss: 6.959e-02 global_orientation_loss: 6.959e-02 train_step: 4.200e+04 
+26-10-22 14:41:28.850 : <epoch:14999, iter:  45,000, lr:1.000e-05> total_loss: 7.580e-02 global_orientation_loss: 7.580e-02 train_step: 4.500e+04 
+26-10-22 14:51:56.809 : <epoch:15999, iter:  48,000, lr:1.000e-05> total_loss: 7.230e-02 global_orientation_loss: 7.230e-02 train_step: 4.800e+04 
+26-10-22 14:58:39.878 : Saving the model.
+26-10-22 15:02:03.102 : <epoch:16999, iter:  51,000, lr:1.000e-05> total_loss: 7.464e-02 global_orientation_loss: 7.464e-02 train_step: 5.100e+04 
+26-10-22 15:12:24.647 : <epoch:17999, iter:  54,000, lr:1.000e-05> total_loss: 7.193e-02 global_orientation_loss: 7.193e-02 train_step: 5.400e+04 
+26-10-22 15:22:58.847 : <epoch:18999, iter:  57,000, lr:1.000e-05> total_loss: 7.008e-02 global_orientation_loss: 7.008e-02 train_step: 5.700e+04 
+26-10-22 15:33:35.829 : <epoch:19999, iter:  60,000, lr:2.500e-06> total_loss: 7.918e-02 global_orientation_loss: 7.918e-02 train_step: 6.000e+04 
+26-10-22 15:33:35.830 : Saving the model.
+26-10-22 15:44:22.626 : <epoch:20999, iter:  63,000, lr:5.000e-06> total_loss: 6.949e-02 global_orientation_loss: 6.949e-02 train_step: 6.300e+04 
+26-10-22 15:54:28.539 : <epoch:21999, iter:  66,000, lr:5.000e-06> total_loss: 7.107e-02 global_orientation_loss: 7.107e-02 train_step: 6.600e+04 
+26-10-22 16:04:49.405 : <epoch:22999, iter:  69,000, lr:5.000e-06> total_loss: 6.735e-02 global_orientation_loss: 6.735e-02 train_step: 6.900e+04 
+26-10-22 16:08:14.434 : Saving the model.
+26-10-22 16:08:15.023 : testing the sample 0/216
+26-10-22 16:08:15.136 : testing the sample 1/216
+26-10-22 16:08:15.291 : testing the sample 2/216
+26-10-22 16:08:15.393 : testing the sample 3/216
+26-10-22 16:08:15.500 : testing the sample 4/216
+26-10-22 16:08:15.600 : testing the sample 5/216
+26-10-22 16:08:15.704 : testing the sample 6/216
+26-10-22 16:08:15.796 : testing the sample 7/216
+26-10-22 16:08:15.888 : testing the sample 8/216
+26-10-22 16:08:15.978 : testing the sample 9/216
+26-10-22 16:08:16.063 : testing the sample 10/216
+26-10-22 16:08:16.149 : testing the sample 11/216
+26-10-22 16:08:16.234 : testing the sample 12/216
+26-10-22 16:08:16.320 : testing the sample 13/216
+26-10-22 16:08:16.404 : testing the sample 14/216
+26-10-22 16:08:16.505 : testing the sample 15/216
+26-10-22 16:08:16.625 : testing the sample 16/216
+26-10-22 16:08:16.727 : testing the sample 17/216
+26-10-22 16:08:16.863 : testing the sample 18/216
+26-10-22 16:08:16.950 : testing the sample 19/216
+26-10-22 16:08:17.045 : testing the sample 20/216
+26-10-22 16:08:17.129 : testing the sample 21/216
+26-10-22 16:08:17.221 : testing the sample 22/216
+26-10-22 16:08:17.310 : testing the sample 23/216
+26-10-22 16:08:17.407 : testing the sample 24/216
+26-10-22 16:08:17.516 : testing the sample 25/216
+26-10-22 16:08:17.613 : testing the sample 26/216
+26-10-22 16:08:17.710 : testing the sample 27/216
+26-10-22 16:08:17.807 : testing the sample 28/216
+26-10-22 16:08:17.941 : testing the sample 29/216
+26-10-22 16:08:18.043 : testing the sample 30/216
+26-10-22 16:08:18.146 : testing the sample 31/216
+26-10-22 16:08:18.280 : testing the sample 32/216
+26-10-22 16:08:18.407 : testing the sample 33/216
+26-10-22 16:08:18.512 : testing the sample 34/216
+26-10-22 16:08:18.623 : testing the sample 35/216
+26-10-22 16:08:18.660 : testing the sample 36/216
+26-10-22 16:08:18.782 : testing the sample 37/216
+26-10-22 16:08:18.888 : testing the sample 38/216
+26-10-22 16:08:18.976 : testing the sample 39/216
+26-10-22 16:08:19.065 : testing the sample 40/216
+26-10-22 16:08:19.151 : testing the sample 41/216
+26-10-22 16:08:19.236 : testing the sample 42/216
+26-10-22 16:08:19.325 : testing the sample 43/216
+26-10-22 16:08:19.411 : testing the sample 44/216
+26-10-22 16:08:19.497 : testing the sample 45/216
+26-10-22 16:08:28.797 : testing the sample 46/216
+26-10-22 16:08:28.904 : testing the sample 47/216
+26-10-22 16:08:29.004 : testing the sample 48/216
+26-10-22 16:08:29.113 : testing the sample 49/216
+26-10-22 16:08:29.216 : testing the sample 50/216
+26-10-22 16:08:29.319 : testing the sample 51/216
+26-10-22 16:08:29.427 : testing the sample 52/216
+26-10-22 16:08:29.533 : testing the sample 53/216
+26-10-22 16:08:29.628 : testing the sample 54/216
+26-10-22 16:08:29.717 : testing the sample 55/216
+26-10-22 16:08:29.807 : testing the sample 56/216
+26-10-22 16:08:29.896 : testing the sample 57/216
+26-10-22 16:08:30.011 : testing the sample 58/216
+26-10-22 16:08:30.120 : testing the sample 59/216
+26-10-22 16:08:30.255 : testing the sample 60/216
+26-10-22 16:08:30.357 : testing the sample 61/216
+26-10-22 16:08:30.450 : testing the sample 62/216
+26-10-22 16:08:30.550 : testing the sample 63/216
+26-10-22 16:08:30.634 : testing the sample 64/216
+26-10-22 16:08:30.722 : testing the sample 65/216
+26-10-22 16:08:30.807 : testing the sample 66/216
+26-10-22 16:08:30.913 : testing the sample 67/216
+26-10-22 16:08:31.041 : testing the sample 68/216
+26-10-22 16:08:31.153 : testing the sample 69/216
+26-10-22 16:08:31.284 : testing the sample 70/216
+26-10-22 16:08:31.397 : testing the sample 71/216
+26-10-22 16:08:31.522 : testing the sample 72/216
+26-10-22 16:08:31.621 : testing the sample 73/216
+26-10-22 16:08:31.722 : testing the sample 74/216
+26-10-22 16:08:31.823 : testing the sample 75/216
+26-10-22 16:08:31.926 : testing the sample 76/216
+26-10-22 16:08:32.030 : testing the sample 77/216
+26-10-22 16:08:32.144 : testing the sample 78/216
+26-10-22 16:08:32.245 : testing the sample 79/216
+26-10-22 16:08:32.355 : testing the sample 80/216
+26-10-22 16:08:32.457 : testing the sample 81/216
+26-10-22 16:08:32.562 : testing the sample 82/216
+26-10-22 16:08:32.664 : testing the sample 83/216
+26-10-22 16:08:32.766 : testing the sample 84/216
+26-10-22 16:08:32.860 : testing the sample 85/216
+26-10-22 16:08:32.896 : testing the sample 86/216
+26-10-22 16:08:32.979 : testing the sample 87/216
+26-10-22 16:08:33.070 : testing the sample 88/216
+26-10-22 16:08:33.172 : testing the sample 89/216
+26-10-22 16:08:33.267 : testing the sample 90/216
+26-10-22 16:08:33.358 : testing the sample 91/216
+26-10-22 16:08:33.444 : testing the sample 92/216
+26-10-22 16:08:33.534 : testing the sample 93/216
+26-10-22 16:08:33.622 : testing the sample 94/216
+26-10-22 16:08:33.710 : testing the sample 95/216
+26-10-22 16:08:33.847 : testing the sample 96/216
+26-10-22 16:08:34.002 : testing the sample 97/216
+26-10-22 16:08:34.094 : testing the sample 98/216
+26-10-22 16:08:34.177 : testing the sample 99/216
+26-10-22 16:08:34.302 : testing the sample 100/216
+26-10-22 16:08:34.400 : testing the sample 101/216
+26-10-22 16:08:34.503 : testing the sample 102/216
+26-10-22 16:08:34.607 : testing the sample 103/216
+26-10-22 16:08:34.709 : testing the sample 104/216
+26-10-22 16:08:34.810 : testing the sample 105/216
+26-10-22 16:08:34.916 : testing the sample 106/216
+26-10-22 16:08:35.018 : testing the sample 107/216
+26-10-22 16:08:35.115 : testing the sample 108/216
+26-10-22 16:08:35.217 : testing the sample 109/216
+26-10-22 16:08:35.320 : testing the sample 110/216
+26-10-22 16:08:35.418 : testing the sample 111/216
+26-10-22 16:08:35.516 : testing the sample 112/216
+26-10-22 16:08:35.621 : testing the sample 113/216
+26-10-22 16:08:35.732 : testing the sample 114/216
+26-10-22 16:08:35.830 : testing the sample 115/216
+26-10-22 16:08:35.931 : testing the sample 116/216
+26-10-22 16:08:36.015 : testing the sample 117/216
+26-10-22 16:08:36.132 : testing the sample 118/216
+26-10-22 16:08:36.246 : testing the sample 119/216
+26-10-22 16:08:36.360 : testing the sample 120/216
+26-10-22 16:08:36.478 : testing the sample 121/216
+26-10-22 16:08:36.585 : testing the sample 122/216
+26-10-22 16:08:36.666 : testing the sample 123/216
+26-10-22 16:08:36.754 : testing the sample 124/216
+26-10-22 16:08:36.840 : testing the sample 125/216
+26-10-22 16:08:36.925 : testing the sample 126/216
+26-10-22 16:08:37.013 : testing the sample 127/216
+26-10-22 16:08:37.099 : testing the sample 128/216
+26-10-22 16:08:37.185 : testing the sample 129/216
+26-10-22 16:08:37.281 : testing the sample 130/216
+26-10-22 16:08:37.387 : testing the sample 131/216
+26-10-22 16:08:37.498 : testing the sample 132/216
+26-10-22 16:08:37.594 : testing the sample 133/216
+26-10-22 16:08:37.694 : testing the sample 134/216
+26-10-22 16:08:37.797 : testing the sample 135/216
+26-10-22 16:08:37.900 : testing the sample 136/216
+26-10-22 16:08:38.000 : testing the sample 137/216
+26-10-22 16:08:38.108 : testing the sample 138/216
+26-10-22 16:08:38.212 : testing the sample 139/216
+26-10-22 16:08:38.316 : testing the sample 140/216
+26-10-22 16:08:38.420 : testing the sample 141/216
+26-10-22 16:08:38.526 : testing the sample 142/216
+26-10-22 16:08:38.629 : testing the sample 143/216
+26-10-22 16:08:38.737 : testing the sample 144/216
+26-10-22 16:08:38.841 : testing the sample 145/216
+26-10-22 16:08:38.957 : testing the sample 146/216
+26-10-22 16:08:39.071 : testing the sample 147/216
+26-10-22 16:08:39.183 : testing the sample 148/216
+26-10-22 16:08:39.291 : testing the sample 149/216
+26-10-22 16:08:39.425 : testing the sample 150/216
+26-10-22 16:08:39.515 : testing the sample 151/216
+26-10-22 16:08:39.600 : testing the sample 152/216
+26-10-22 16:08:39.688 : testing the sample 153/216
+26-10-22 16:08:39.777 : testing the sample 154/216
+26-10-22 16:08:39.863 : testing the sample 155/216
+26-10-22 16:08:39.944 : testing the sample 156/216
+26-10-22 16:08:40.050 : testing the sample 157/216
+26-10-22 16:08:40.194 : testing the sample 158/216
+26-10-22 16:08:40.280 : testing the sample 159/216
+26-10-22 16:08:40.423 : testing the sample 160/216
+26-10-22 16:08:40.510 : testing the sample 161/216
+26-10-22 16:08:40.610 : testing the sample 162/216
+26-10-22 16:08:40.703 : testing the sample 163/216
+26-10-22 16:08:40.811 : testing the sample 164/216
+26-10-22 16:08:40.914 : testing the sample 165/216
+26-10-22 16:08:41.017 : testing the sample 166/216
+26-10-22 16:08:41.117 : testing the sample 167/216
+26-10-22 16:08:41.263 : testing the sample 168/216
+26-10-22 16:08:41.358 : testing the sample 169/216
+26-10-22 16:08:41.461 : testing the sample 170/216
+26-10-22 16:08:41.558 : testing the sample 171/216
+26-10-22 16:08:41.659 : testing the sample 172/216
+26-10-22 16:08:41.761 : testing the sample 173/216
+26-10-22 16:08:41.861 : testing the sample 174/216
+26-10-22 16:08:41.965 : testing the sample 175/216
+26-10-22 16:08:42.065 : testing the sample 176/216
+26-10-22 16:08:42.157 : testing the sample 177/216
+26-10-22 16:08:42.243 : testing the sample 178/216
+26-10-22 16:08:42.328 : testing the sample 179/216
+26-10-22 16:08:42.415 : testing the sample 180/216
+26-10-22 16:08:42.503 : testing the sample 181/216
+26-10-22 16:08:42.593 : testing the sample 182/216
+26-10-22 16:08:42.687 : testing the sample 183/216
+26-10-22 16:08:42.771 : testing the sample 184/216
+26-10-22 16:08:42.866 : testing the sample 185/216
+26-10-22 16:08:43.006 : testing the sample 186/216
+26-10-22 16:08:43.134 : testing the sample 187/216
+26-10-22 16:08:43.253 : testing the sample 188/216
+26-10-22 16:08:43.347 : testing the sample 189/216
+26-10-22 16:08:43.427 : testing the sample 190/216
+26-10-22 16:08:43.525 : testing the sample 191/216
+26-10-22 16:08:43.667 : testing the sample 192/216
+26-10-22 16:08:43.787 : testing the sample 193/216
+26-10-22 16:08:43.902 : testing the sample 194/216
+26-10-22 16:08:44.002 : testing the sample 195/216
+26-10-22 16:08:44.103 : testing the sample 196/216
+26-10-22 16:08:44.204 : testing the sample 197/216
+26-10-22 16:08:44.303 : testing the sample 198/216
+26-10-22 16:08:44.405 : testing the sample 199/216
+26-10-22 16:08:44.525 : testing the sample 200/216
+26-10-22 16:08:44.643 : testing the sample 201/216
+26-10-22 16:08:44.757 : testing the sample 202/216
+26-10-22 16:08:44.860 : testing the sample 203/216
+26-10-22 16:08:44.964 : testing the sample 204/216
+26-10-22 16:08:45.069 : testing the sample 205/216
+26-10-22 16:08:45.184 : testing the sample 206/216
+26-10-22 16:08:45.285 : testing the sample 207/216
+26-10-22 16:08:45.393 : testing the sample 208/216
+26-10-22 16:08:45.488 : testing the sample 209/216
+26-10-22 16:08:45.577 : testing the sample 210/216
+26-10-22 16:08:53.795 : testing the sample 211/216
+26-10-22 16:08:53.952 : testing the sample 212/216
+26-10-22 16:08:54.071 : testing the sample 213/216
+26-10-22 16:08:54.167 : testing the sample 214/216
+26-10-22 16:08:54.247 : testing the sample 215/216
+26-10-22 16:09:06.434 : <epoch:23333, iter:  70,000, Task: Cooking, Samples: 9, MPJPE[cm]: 11.69327, baseline MPJPE[cm]: 154.28673, MPJVE [cm/s]: 297.95468
+
+26-10-22 16:09:06.447 : <epoch:23333, iter:  70,000, Task: Health, Samples: 29, MPJPE[cm]: 10.49943, baseline MPJPE[cm]: 259.48642, MPJVE [cm/s]: 193.35692
+
+26-10-22 16:09:06.461 : <epoch:23333, iter:  70,000, Task: Bike repair, Samples: 24, MPJPE[cm]: 25.48245, baseline MPJPE[cm]: 182.76260, MPJVE [cm/s]: 206.54581
+
+26-10-22 16:09:06.475 : <epoch:23333, iter:  70,000, Task: Music, Samples: 11, MPJPE[cm]: 19.29300, baseline MPJPE[cm]: 192.04315, MPJVE [cm/s]: 212.03232
+
+26-10-22 16:09:06.489 : <epoch:23333, iter:  70,000, Task: Basketball, Samples: 55, MPJPE[cm]: 18.90066, baseline MPJPE[cm]: 570.70902, MPJVE [cm/s]: 171.08157
+
+26-10-22 16:09:06.503 : <epoch:23333, iter:  70,000, Task: Soccer, Samples: 7, MPJPE[cm]: 43.03723, baseline MPJPE[cm]: 469.35259, MPJVE [cm/s]: 358.81284
+
+26-10-22 16:09:06.517 : <epoch:23333, iter:  70,000, Task: Dance, Samples: 81, MPJPE[cm]: 23.17127, baseline MPJPE[cm]: 247.00593, MPJVE [cm/s]: 124.25561
+
+26-10-22 16:09:06.525 : <epoch:23333, iter:  70,000, Average positional error [cm]: 20.60739, Average velocity error [cm/s]: 173.90875, Positional error baseline [cm/s]: 324.51115
+
+26-10-22 16:15:36.701 : <epoch:23999, iter:  72,000, lr:5.000e-06> total_loss: 6.504e-02 global_orientation_loss: 6.504e-02 train_step: 7.200e+04 
+26-10-22 16:26:33.656 : <epoch:24999, iter:  75,000, lr:5.000e-06> total_loss: 6.597e-02 global_orientation_loss: 6.597e-02 train_step: 7.500e+04 
+26-10-22 16:37:07.332 : <epoch:25999, iter:  78,000, lr:5.000e-06> total_loss: 6.636e-02 global_orientation_loss: 6.636e-02 train_step: 7.800e+04 
+26-10-22 16:44:08.898 : Saving the model.
+26-10-22 16:47:36.148 : <epoch:26999, iter:  81,000, lr:5.000e-06> total_loss: 7.386e-02 global_orientation_loss: 7.386e-02 train_step: 8.100e+04 
+26-10-22 16:57:56.320 : <epoch:27999, iter:  84,000, lr:5.000e-06> total_loss: 6.685e-02 global_orientation_loss: 6.685e-02 train_step: 8.400e+04 
+26-10-22 17:08:12.075 : <epoch:28999, iter:  87,000, lr:5.000e-06> total_loss: 6.679e-02 global_orientation_loss: 6.679e-02 train_step: 8.700e+04 
+26-10-22 17:18:32.539 : <epoch:29999, iter:  90,000, lr:5.000e-06> total_loss: 6.637e-02 global_orientation_loss: 6.637e-02 train_step: 9.000e+04 
+26-10-22 17:18:32.539 : Saving the model.
+26-10-22 17:28:51.600 : <epoch:30999, iter:  93,000, lr:5.000e-06> total_loss: 6.599e-02 global_orientation_loss: 6.599e-02 train_step: 9.300e+04 
+26-10-22 17:39:22.651 : <epoch:31999, iter:  96,000, lr:5.000e-06> total_loss: 6.547e-02 global_orientation_loss: 6.547e-02 train_step: 9.600e+04 
+26-10-22 17:46:56.881 : <epoch:32999, iter:  99,000, lr:5.000e-06> total_loss: 6.435e-02 global_orientation_loss: 6.435e-02 train_step: 9.900e+04 
+26-10-22 17:49:26.566 : Saving the model.
+26-10-22 17:54:20.815 : <epoch:33999, iter: 102,000, lr:5.000e-06> total_loss: 6.712e-02 global_orientation_loss: 6.712e-02 train_step: 1.020e+05 
+26-10-22 18:01:44.461 : <epoch:34999, iter: 105,000, lr:5.000e-06> total_loss: 6.417e-02 global_orientation_loss: 6.417e-02 train_step: 1.050e+05 
+26-10-22 18:01:44.987 : testing the sample 0/216
+26-10-22 18:01:45.081 : testing the sample 1/216
+26-10-22 18:01:45.162 : testing the sample 2/216
+26-10-22 18:01:45.246 : testing the sample 3/216
+26-10-22 18:01:45.344 : testing the sample 4/216
+26-10-22 18:01:45.428 : testing the sample 5/216
+26-10-22 18:01:45.515 : testing the sample 6/216
+26-10-22 18:01:45.599 : testing the sample 7/216
+26-10-22 18:01:45.696 : testing the sample 8/216
+26-10-22 18:01:45.778 : testing the sample 9/216
+26-10-22 18:01:45.861 : testing the sample 10/216
+26-10-22 18:01:45.943 : testing the sample 11/216
+26-10-22 18:01:46.023 : testing the sample 12/216
+26-10-22 18:01:46.104 : testing the sample 13/216
+26-10-22 18:01:46.188 : testing the sample 14/216
+26-10-22 18:01:46.268 : testing the sample 15/216
+26-10-22 18:01:46.357 : testing the sample 16/216
+26-10-22 18:01:46.458 : testing the sample 17/216
+26-10-22 18:01:46.559 : testing the sample 18/216
+26-10-22 18:01:46.658 : testing the sample 19/216
+26-10-22 18:01:46.754 : testing the sample 20/216
+26-10-22 18:01:46.855 : testing the sample 21/216
+26-10-22 18:01:46.955 : testing the sample 22/216
+26-10-22 18:01:47.048 : testing the sample 23/216
+26-10-22 18:01:47.142 : testing the sample 24/216
+26-10-22 18:01:47.241 : testing the sample 25/216
+26-10-22 18:01:47.343 : testing the sample 26/216
+26-10-22 18:01:47.440 : testing the sample 27/216
+26-10-22 18:01:47.535 : testing the sample 28/216
+26-10-22 18:01:47.636 : testing the sample 29/216
+26-10-22 18:01:47.736 : testing the sample 30/216
+26-10-22 18:01:47.833 : testing the sample 31/216
+26-10-22 18:01:47.934 : testing the sample 32/216
+26-10-22 18:01:48.026 : testing the sample 33/216
+26-10-22 18:01:48.122 : testing the sample 34/216
+26-10-22 18:01:48.214 : testing the sample 35/216
+26-10-22 18:01:48.233 : testing the sample 36/216
+26-10-22 18:01:48.317 : testing the sample 37/216
+26-10-22 18:01:48.400 : testing the sample 38/216
+26-10-22 18:01:48.480 : testing the sample 39/216
+26-10-22 18:01:48.559 : testing the sample 40/216
+26-10-22 18:01:48.640 : testing the sample 41/216
+26-10-22 18:01:48.721 : testing the sample 42/216
+26-10-22 18:01:48.804 : testing the sample 43/216
+26-10-22 18:01:48.883 : testing the sample 44/216
+26-10-22 18:01:48.982 : testing the sample 45/216
+26-10-22 18:01:49.063 : testing the sample 46/216
+26-10-22 18:01:49.146 : testing the sample 47/216
+26-10-22 18:01:49.225 : testing the sample 48/216
+26-10-22 18:01:49.306 : testing the sample 49/216
+26-10-22 18:01:49.388 : testing the sample 50/216
+26-10-22 18:01:49.471 : testing the sample 51/216
+26-10-22 18:01:49.555 : testing the sample 52/216
+26-10-22 18:01:49.646 : testing the sample 53/216
+26-10-22 18:01:49.742 : testing the sample 54/216
+26-10-22 18:01:49.839 : testing the sample 55/216
+26-10-22 18:01:49.937 : testing the sample 56/216
+26-10-22 18:01:50.035 : testing the sample 57/216
+26-10-22 18:01:50.137 : testing the sample 58/216
+26-10-22 18:01:50.235 : testing the sample 59/216
+26-10-22 18:01:50.329 : testing the sample 60/216
+26-10-22 18:01:50.426 : testing the sample 61/216
+26-10-22 18:01:50.496 : testing the sample 62/216
+26-10-22 18:01:50.571 : testing the sample 63/216
+26-10-22 18:01:50.667 : testing the sample 64/216
+26-10-22 18:01:50.766 : testing the sample 65/216
+26-10-22 18:01:50.865 : testing the sample 66/216
+26-10-22 18:01:50.963 : testing the sample 67/216
+26-10-22 18:01:51.061 : testing the sample 68/216
+26-10-22 18:01:51.159 : testing the sample 69/216
+26-10-22 18:01:51.260 : testing the sample 70/216
+26-10-22 18:01:51.362 : testing the sample 71/216
+26-10-22 18:01:51.429 : testing the sample 72/216
+26-10-22 18:01:51.489 : testing the sample 73/216
+26-10-22 18:01:51.602 : testing the sample 74/216
+26-10-22 18:01:51.688 : testing the sample 75/216
+26-10-22 18:01:51.785 : testing the sample 76/216
+26-10-22 18:01:51.903 : testing the sample 77/216
+26-10-22 18:01:51.965 : testing the sample 78/216
+26-10-22 18:01:52.025 : testing the sample 79/216
+26-10-22 18:01:52.085 : testing the sample 80/216
+26-10-22 18:01:52.146 : testing the sample 81/216
+26-10-22 18:01:52.205 : testing the sample 82/216
+26-10-22 18:01:52.265 : testing the sample 83/216
+26-10-22 18:01:52.323 : testing the sample 84/216
+26-10-22 18:01:52.382 : testing the sample 85/216
+26-10-22 18:01:52.407 : testing the sample 86/216
+26-10-22 18:01:52.465 : testing the sample 87/216
+26-10-22 18:01:52.526 : testing the sample 88/216
+26-10-22 18:01:52.585 : testing the sample 89/216
+26-10-22 18:01:52.645 : testing the sample 90/216
+26-10-22 18:01:52.705 : testing the sample 91/216
+26-10-22 18:01:52.765 : testing the sample 92/216
+26-10-22 18:01:52.823 : testing the sample 93/216
+26-10-22 18:01:52.883 : testing the sample 94/216
+26-10-22 18:01:52.991 : testing the sample 95/216
+26-10-22 18:01:53.132 : testing the sample 96/216
+26-10-22 18:01:53.261 : testing the sample 97/216
+26-10-22 18:01:53.336 : testing the sample 98/216
+26-10-22 18:01:53.409 : testing the sample 99/216
+26-10-22 18:01:53.504 : testing the sample 100/216
+26-10-22 18:01:53.582 : testing the sample 101/216
+26-10-22 18:01:53.653 : testing the sample 102/216
+26-10-22 18:01:53.730 : testing the sample 103/216
+26-10-22 18:01:53.807 : testing the sample 104/216
+26-10-22 18:01:53.880 : testing the sample 105/216
+26-10-22 18:01:53.956 : testing the sample 106/216
+26-10-22 18:01:54.035 : testing the sample 107/216
+26-10-22 18:01:54.110 : testing the sample 108/216
+26-10-22 18:01:54.182 : testing the sample 109/216
+26-10-22 18:01:54.255 : testing the sample 110/216
+26-10-22 18:01:54.327 : testing the sample 111/216
+26-10-22 18:01:54.397 : testing the sample 112/216
+26-10-22 18:01:54.457 : testing the sample 113/216
+26-10-22 18:01:54.515 : testing the sample 114/216
+26-10-22 18:01:54.569 : testing the sample 115/216
+26-10-22 18:01:54.635 : testing the sample 116/216
+26-10-22 18:01:54.691 : testing the sample 117/216
+26-10-22 18:01:54.747 : testing the sample 118/216
+26-10-22 18:01:54.805 : testing the sample 119/216
+26-10-22 18:01:54.861 : testing the sample 120/216
+26-10-22 18:01:54.946 : testing the sample 121/216
+26-10-22 18:01:55.028 : testing the sample 122/216
+26-10-22 18:01:55.111 : testing the sample 123/216
+26-10-22 18:01:55.194 : testing the sample 124/216
+26-10-22 18:01:55.290 : testing the sample 125/216
+26-10-22 18:01:55.371 : testing the sample 126/216
+26-10-22 18:01:55.455 : testing the sample 127/216
+26-10-22 18:01:55.537 : testing the sample 128/216
+26-10-22 18:01:55.617 : testing the sample 129/216
+26-10-22 18:01:55.698 : testing the sample 130/216
+26-10-22 18:01:55.783 : testing the sample 131/216
+26-10-22 18:01:55.866 : testing the sample 132/216
+26-10-22 18:01:55.959 : testing the sample 133/216
+26-10-22 18:01:56.058 : testing the sample 134/216
+26-10-22 18:01:56.163 : testing the sample 135/216
+26-10-22 18:01:56.256 : testing the sample 136/216
+26-10-22 18:01:56.355 : testing the sample 137/216
+26-10-22 18:01:56.454 : testing the sample 138/216
+26-10-22 18:01:56.552 : testing the sample 139/216
+26-10-22 18:01:56.649 : testing the sample 140/216
+26-10-22 18:01:56.747 : testing the sample 141/216
+26-10-22 18:01:56.843 : testing the sample 142/216
+26-10-22 18:01:56.938 : testing the sample 143/216
+26-10-22 18:01:57.036 : testing the sample 144/216
+26-10-22 18:01:57.134 : testing the sample 145/216
+26-10-22 18:02:05.071 : testing the sample 146/216
+26-10-22 18:02:05.130 : testing the sample 147/216
+26-10-22 18:02:05.216 : testing the sample 148/216
+26-10-22 18:02:05.332 : testing the sample 149/216
+26-10-22 18:02:05.434 : testing the sample 150/216
+26-10-22 18:02:05.488 : testing the sample 151/216
+26-10-22 18:02:05.543 : testing the sample 152/216
+26-10-22 18:02:05.602 : testing the sample 153/216
+26-10-22 18:02:05.657 : testing the sample 154/216
+26-10-22 18:02:05.714 : testing the sample 155/216
+26-10-22 18:02:05.772 : testing the sample 156/216
+26-10-22 18:02:05.841 : testing the sample 157/216
+26-10-22 18:02:05.928 : testing the sample 158/216
+26-10-22 18:02:06.013 : testing the sample 159/216
+26-10-22 18:02:06.129 : testing the sample 160/216
+26-10-22 18:02:06.210 : testing the sample 161/216
+26-10-22 18:02:06.292 : testing the sample 162/216
+26-10-22 18:02:06.371 : testing the sample 163/216
+26-10-22 18:02:06.466 : testing the sample 164/216
+26-10-22 18:02:06.566 : testing the sample 165/216
+26-10-22 18:02:06.661 : testing the sample 166/216
+26-10-22 18:02:06.757 : testing the sample 167/216
+26-10-22 18:02:06.832 : testing the sample 168/216
+26-10-22 18:02:06.907 : testing the sample 169/216
+26-10-22 18:02:06.981 : testing the sample 170/216
+26-10-22 18:02:07.053 : testing the sample 171/216
+26-10-22 18:02:07.121 : testing the sample 172/216
+26-10-22 18:02:07.189 : testing the sample 173/216
+26-10-22 18:02:07.261 : testing the sample 174/216
+26-10-22 18:02:07.329 : testing the sample 175/216
+26-10-22 18:02:07.425 : testing the sample 176/216
+26-10-22 18:02:07.523 : testing the sample 177/216
+26-10-22 18:02:07.619 : testing the sample 178/216
+26-10-22 18:02:07.717 : testing the sample 179/216
+26-10-22 18:02:07.814 : testing the sample 180/216
+26-10-22 18:02:07.913 : testing the sample 181/216
+26-10-22 18:02:08.012 : testing the sample 182/216
+26-10-22 18:02:08.102 : testing the sample 183/216
+26-10-22 18:02:08.180 : testing the sample 184/216
+26-10-22 18:02:08.262 : testing the sample 185/216
+26-10-22 18:02:08.339 : testing the sample 186/216
+26-10-22 18:02:08.419 : testing the sample 187/216
+26-10-22 18:02:08.497 : testing the sample 188/216
+26-10-22 18:02:08.577 : testing the sample 189/216
+26-10-22 18:02:08.658 : testing the sample 190/216
+26-10-22 18:02:08.723 : testing the sample 191/216
+26-10-22 18:02:08.834 : testing the sample 192/216
+26-10-22 18:02:08.918 : testing the sample 193/216
+26-10-22 18:02:08.999 : testing the sample 194/216
+26-10-22 18:02:09.081 : testing the sample 195/216
+26-10-22 18:02:09.162 : testing the sample 196/216
+26-10-22 18:02:09.242 : testing the sample 197/216
+26-10-22 18:02:09.325 : testing the sample 198/216
+26-10-22 18:02:09.403 : testing the sample 199/216
+26-10-22 18:02:09.495 : testing the sample 200/216
+26-10-22 18:02:09.572 : testing the sample 201/216
+26-10-22 18:02:09.650 : testing the sample 202/216
+26-10-22 18:02:09.724 : testing the sample 203/216
+26-10-22 18:02:09.798 : testing the sample 204/216
+26-10-22 18:02:09.878 : testing the sample 205/216
+26-10-22 18:02:09.960 : testing the sample 206/216
+26-10-22 18:02:10.036 : testing the sample 207/216
+26-10-22 18:02:10.113 : testing the sample 208/216
+26-10-22 18:02:10.189 : testing the sample 209/216
+26-10-22 18:02:10.268 : testing the sample 210/216
+26-10-22 18:02:10.343 : testing the sample 211/216
+26-10-22 18:02:10.418 : testing the sample 212/216
+26-10-22 18:02:10.495 : testing the sample 213/216
+26-10-22 18:02:10.571 : testing the sample 214/216
+26-10-22 18:02:10.646 : testing the sample 215/216
+26-10-22 18:02:18.694 : <epoch:34999, iter: 105,000, Task: Cooking, Samples: 9, MPJPE[cm]: 11.70491, baseline MPJPE[cm]: 154.28673, MPJVE [cm/s]: 298.01117
+
+26-10-22 18:02:18.708 : <epoch:34999, iter: 105,000, Task: Health, Samples: 29, MPJPE[cm]: 10.42266, baseline MPJPE[cm]: 259.48642, MPJVE [cm/s]: 193.42223
+
+26-10-22 18:02:18.722 : <epoch:34999, iter: 105,000, Task: Bike repair, Samples: 24, MPJPE[cm]: 25.67545, baseline MPJPE[cm]: 182.76260, MPJVE [cm/s]: 206.57806
+
+26-10-22 18:02:18.736 : <epoch:34999, iter: 105,000, Task: Music, Samples: 11, MPJPE[cm]: 19.31745, baseline MPJPE[cm]: 192.04315, MPJVE [cm/s]: 212.19229
+
+26-10-22 18:02:18.750 : <epoch:34999, iter: 105,000, Task: Basketball, Samples: 55, MPJPE[cm]: 19.19935, baseline MPJPE[cm]: 570.70902, MPJVE [cm/s]: 171.61629
+
+26-10-22 18:02:18.764 : <epoch:34999, iter: 105,000, Task: Soccer, Samples: 7, MPJPE[cm]: 42.72280, baseline MPJPE[cm]: 469.35259, MPJVE [cm/s]: 356.75406
+
+26-10-22 18:02:18.778 : <epoch:34999, iter: 105,000, Task: Dance, Samples: 81, MPJPE[cm]: 23.19892, baseline MPJPE[cm]: 247.00593, MPJVE [cm/s]: 124.57686
+
+26-10-22 18:02:18.786 : <epoch:34999, iter: 105,000, Average positional error [cm]: 20.69648, Average velocity error [cm/s]: 174.12148, Positional error baseline [cm/s]: 324.51115
+
+26-10-22 18:02:18.786 : Saving the final model.
+26-10-22 18:02:18.837 : End of training.

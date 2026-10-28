@@ -156,13 +156,27 @@ class ModelEgoCast(ModelBase):
 
 
     # ----------------------------------------
-    # define scheduler, only "MultiStepLR"
+    # define scheduler, "MultiStepLR" or "ReduceLROnPlateau"
     # ----------------------------------------
     def define_scheduler(self):
-        self.schedulers.append(lr_scheduler.MultiStepLR(self.G_optimizer,
-                                                        self.opt_train['G_scheduler_milestones'],
-                                                        self.opt_train['G_scheduler_gamma']
-                                                        ))
+        G_scheduler_type = self.opt_train['G_scheduler_type'] or 'MultiStepLR'
+        if G_scheduler_type == 'MultiStepLR':
+            self.schedulers.append(lr_scheduler.MultiStepLR(self.G_optimizer,
+                                                            self.opt_train['G_scheduler_milestones'],
+                                                            self.opt_train['G_scheduler_gamma']
+                                                            ))
+        elif G_scheduler_type == 'ReduceLROnPlateau':
+            # patience counts checks (tests or print windows), not iterations
+            patience = self.opt_train['G_scheduler_patience']
+            min_lr = self.opt_train['G_scheduler_min_lr']
+            self.schedulers.append(lr_scheduler.ReduceLROnPlateau(self.G_optimizer,
+                                                                  mode='min',
+                                                                  factor=self.opt_train['G_scheduler_gamma'],
+                                                                  patience=patience if patience is not None else 5,
+                                                                  min_lr=min_lr if min_lr is not None else 1e-7
+                                                                  ))
+        else:
+            raise NotImplementedError('Scheduler type [{:s}] is not found.'.format(G_scheduler_type))
 
     """
     # ----------------------------------------
