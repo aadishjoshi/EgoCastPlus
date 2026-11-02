@@ -9,6 +9,8 @@ def define_Dataset(dataset_opt):
         from data.dataset_ADT import Dataset_ADT_test as D
     elif dataset_type in ['egoexo']:
         from data.dataset_egoexo import Dataset_EgoExo_images as D
+    elif dataset_type in ['egoexo_forecast']:
+        from data.dataset_egoexo import Dataset_EgoExo_forecast as D
     elif dataset_type in ['egoexo_multiprocessing']:
         from data.dataset_egoexo import Dataset_EgoExo_images_multi as D
     else:

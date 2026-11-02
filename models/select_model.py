@@ -28,6 +28,9 @@ def define_Model(opt):
     if model == 'egocast':  # two inputs: L, C
         from models.model_egocast import ModelEgoCast as M
 
+    if model == 'egocast_forecast':
+        from models.model_egocast import ModelEgoCastForecast as M
+
     if model == 'egocast_multiprocessing':  # two inputs: L, C
         from models.model_egocast import ModelEgoCastEval as M
 

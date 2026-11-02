@@ -1,10 +1,10 @@
 {
   "task": "EgoCast"  //  root/task/videos-models-options
   , "model": "egocast" // "plain"
-  , "gpu_ids": [4] // Apple M1 Pro: single MPS device (non-empty list enables MPS)
+  , "gpu_ids": [4,6,7] // Apple M1 Pro: single MPS device (non-empty list enables MPS)
 
-  , "merge_bn": true               // merge BN
-  , "merge_bn_startpoint": 225  // merge BN after N iterations (beyond max_iter -> never on this machine)
+  , "merge_bn": false               // merge BN
+  , "merge_bn_startpoint": 45000  // merge BN after N iterations (beyond max_iter -> never on this machine)
 
   , "path": {
     "root": "results/EgoCast_Video",            // "results" 
@@ -75,20 +75,22 @@
     , "G_optimizer_lr": 1e-4           // learning rate
     , "G_optimizer_clipgrad": null      // unused
 
-    , "G_scheduler_type": "MultiStepLR" // "MultiStepLR" is enough
-    , "G_scheduler_milestones": [500, 2500, 3500, 4500]  // scaled for M1 Pro run (~25 iters/epoch)
+    , "G_scheduler_type": "ReduceLROnPlateau" // "MultiStepLR" is enough  // scaled for M1 Pro run (~25 iters/epoch)
     , "G_scheduler_gamma": 0.5
+    , "G_scheduler_monitor": "val"
+    , "G_scheduler_patience": 5
+     , "G_scheduler_min_lr": 1e-7
 
     , "G_regularizer_orthstep": null    // unused
     , "G_regularizer_clipstep": null    // unused
 
-    , "max_iter": 1000                   // stop training after N iterations (~1 epoch on 822 samples @ bs 4)
-    , "resume_iter": 1000                // resume from models/<N>_G.pth; null = latest checkpoint
+    , "max_iter": 50000                   // stop training after N iterations (~1 epoch on 822 samples @ bs 4)
+    //, "resume_iter": 1000                // resume from models/<N>_G.pth; null = latest checkpoint
 
     , "checkpoint_test": 1000          // evaluate on val once, at max_iter
-    , "checkpoint_save": 100             // for saving model (~470 MB per checkpoint)
-    , "checkpoint_print": 10           // for print
+    , "checkpoint_save": 5000             // for saving model (~470 MB per checkpoint)
+    , "checkpoint_print": 100          // for print
     , "G_param_strict":false
-    , "manual_seed": 3713                 // seeds random/numpy/torch and the train dataloader shuffle
+    , "manual_seed": 1234                 // seeds random/numpy/torch and the train dataloader shuffle
   }
 }

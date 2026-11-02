@@ -171,6 +171,8 @@ class Dataset_EgoExo_images(Dataset):
         self.joint_names = ['nose','left-eye','right-eye','left-ear','right-ear','left-shoulder','right-shoulder','left-elbow','right-elbow','left-wrist','right-wrist','left-hip','right-hip','left-knee','right-knee','left-ankle','right-ankle']
         self.single_joint = opt['single_joint']
         self.video_model = opt['video_model']
+        # whole takes for the train split too (used to export stage-1 predictions)
+        self.full_sequence = opt.get('full_sequence', False)
         self.image_transforms = T.Compose([
             T.Resize(224),
             T.ToTensor(),
@@ -268,7 +270,7 @@ class Dataset_EgoExo_images(Dataset):
 
         capture_frames =  list(pose.keys())
 
-        if self.split == "train":
+        if self.split == "train" and not self.full_sequence:
             frames_idx = random.randint(self.slice_window, len(capture_frames)-1)
             frames_window = capture_frames[frames_idx-self.slice_window: frames_idx]
         else:
@@ -320,6 +322,7 @@ class Dataset_EgoExo_images(Dataset):
                     'aria': aria_window,
                     'offset':head_offset,
                     'task':task,
+                    'task_name':self.takes_metadata[take_uid]['parent_task_name'],
                     'take_name':take_name,
                     'take_uid':take_uid}
         else:
@@ -331,11 +334,84 @@ class Dataset_EgoExo_images(Dataset):
                     'aria': aria_window,
                     'offset':head_offset,
                     'task':task,
+                    'task_name':self.takes_metadata[take_uid]['parent_task_name'],
                     'take_name':take_name,
                     'take_uid':take_uid}
     
     def __len__(self):
         return len(self.poses)
+
+
+class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
+    """Forecasting (stage 2): a past window of skeletons + aria poses -> the next future_frames.
+
+    The past skeletons are the stage-1 (current-frame estimation) predictions read from
+    opt['stage1_pred'] when pred_input is true, otherwise the ground truth.
+    Train: one random anchor per take and epoch. Val: every test_stride-th anchor of every take.
+    """
+    def __init__(self, opt):
+        self.window = opt['window_size']
+        self.future = opt['future_frames']
+        super(Dataset_EgoExo_forecast, self).__init__(opt, slice_window=self.window + self.future)
+        self.pred_input = opt['pred_input']
+        preds = None
+        if self.pred_input:
+            print('loading stage-1 predictions from:', opt['stage1_pred'])
+            preds = json.load(open(opt['stage1_pred']))
+
+        self.takes = {}
+        no_pred = 0
+        for take_uid in self.poses_takes_uids:
+            pose = self.poses[take_uid]
+            frames = list(pose.keys())
+            if preds is not None:
+                if take_uid not in preds:
+                    no_pred += 1
+                    continue
+                body = preds[take_uid]['body']
+                frames = [f for f in frames if f in body]
+            if len(frames) < self.window + self.future:
+                continue
+            skeletons, flags = zip(*[self.parse_skeleton(pose[f][0]["annotation3D"]) for f in frames])
+            skeletons = torch.Tensor(np.array(skeletons))
+            self.takes[take_uid] = {
+                'frames': frames,
+                'gt': skeletons,
+                'visible': torch.Tensor(np.array(flags)),
+                'aria': torch.Tensor(np.array([self.trajectories[take_uid][f] for f in frames])),
+                'skel_in': torch.Tensor(np.array([body[f] for f in frames])) if preds is not None else skeletons}
+        del preds
+        self.takes_uids_forecast = list(self.takes.keys())
+
+        # (take_uid, index of the last observed frame)
+        stride = opt.get('test_stride') or 1
+        self.anchors = [(take_uid, anchor) for take_uid in self.takes_uids_forecast
+                        for anchor in range(self.window - 1, len(self.takes[take_uid]['frames']) - self.future, stride)]
+        print('Forecast takes: {}, anchors: {}, takes without stage-1 predictions: {}'.format(
+            len(self.takes), len(self.anchors), no_pred))
+
+    def __getitem__(self, index):
+        if self.split == "train":
+            take_uid = self.takes_uids_forecast[index]
+            anchor = random.randint(self.window - 1, len(self.takes[take_uid]['frames']) - self.future - 1)
+        else:
+            take_uid, anchor = self.anchors[index]
+        take = self.takes[take_uid]
+        past = slice(anchor - self.window + 1, anchor + 1)
+        future = slice(anchor + 1, anchor + 1 + self.future)
+
+        condition = torch.cat([take['skel_in'][past].reshape(self.window, -1), take['aria'][past]], dim=1)
+        return {'cond': condition,
+                'gt': take['gt'][future],
+                'visible': take['visible'][future],
+                'aria': take['aria'][future],
+                'task': torch.tensor(self.takes_metadata[take_uid]['task_id']),
+                'task_name': self.takes_metadata[take_uid]['parent_task_name'],
+                'take_uid': take_uid,
+                't': take['frames'][anchor]}
+
+    def __len__(self):
+        return len(self.takes_uids_forecast) if self.split == "train" else len(self.anchors)
 
 
 class Dataset_EgoExo_images_multi(Dataset):

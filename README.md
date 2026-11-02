@@ -111,11 +111,53 @@ The Current-Frame Estimation Module predicts the full-body pose at the current t
    ```
 ## Forecasting Module
 
-Make sure you are on the `forecasting` branch before running the following command:  
+The Forecasting Module predicts the full-body pose for the next _n_ frames (_t+1_ to _t+n_). Its input is a window of past frames, each holding the 3D pose estimated by a trained Current-Frame Estimation run plus the camera pose for that frame.
 
-```bash
-python main_train_egocast.py -opt options/train_egocast_forecasting.json
-```
+### Training
+
+1. **Train a Current-Frame Estimation model** (see above). Its run folder, e.g. `results/EgoCast_Video/EgoCast/`, must contain `options/train_*.json` and `models/`.
+
+2. **Point the forecasting config at that run** in `options/aj_experiments/train_egocast_forecasting.json`:
+
+    ```
+    "stage1": {
+      "root": "weights/baseline/results/EgoCast_Video/EgoCast",  // current-frame estimation run
+      "checkpoint": "best_G.pth"                                  // checkpoint in <root>/models/
+    }
+    ```
+
+3. **Train:**
+
+    ```bash
+   python main_train_egocast.py -opt options/aj_experiments/train_egocast_forecasting.json
+   ```
+
+On the first run, the current-frame model is run over every train and val take. Its per-frame predictions are cached in `<path.root>/<task>/stage1_preds/{split}_pred_<checkpoint>.json`, and later runs reuse that file. Delete it to re-export, for example after changing `stage1.checkpoint`.
+
+Each training sample uses `window_size` past frames of [predicted skeleton (17×3) + camera pose (7 with `use_rot`, else 3)] as input. Its targets are the ground-truth skeleton and camera poses of the next `future_frames` frames.
+
+### Options
+
+| Key (under `datasets.train` / `datasets.test`) | Meaning |
+|---|---|
+| `dataset_type` | `egoexo_forecast` |
+| `window_size` | past frames given to the forecaster |
+| `future_frames` | frames to forecast; `netG.input_dim` must be 51 + camera-pose size (58 with `use_rot`) |
+| `pred_input` | `true`: current-frame model predictions as input; `false`: ground-truth skeletons |
+| `coord` | must be the same as in the current-frame run, since its predictions are in those coordinates |
+| `test_stride` (test only) | evaluate a forecast window ending at every `test_stride`-th frame |
+
+Takes with fewer than `window_size + future_frames` annotated frames are skipped.
+
+### Validation
+
+Every `checkpoint_test` iterations the training log and TensorBoard report:
+- the average MPJPE over all forecast frames;
+- MPJPE at each future frame (`val_future_MPJPE_cm/t+k`);
+- MPJPE per activity, using the activity names from `takes.json`;
+- a baseline that keeps the last input pose fixed for every future frame.
+
+The best checkpoint is saved as `models/best_G.pth`.
 ## Citations
 
 If you find EgoCast useful for your work please cite:

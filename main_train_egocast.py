@@ -14,6 +14,7 @@ from utils import utils_option as option
 from data.select_dataset import define_Dataset
 from models.select_model import define_Model
 from utils import utils_transform
+from utils.utils_stage1 import prepare_stage1
 import torchvision.transforms as T
 import pickle
 #from utils import utils_visualize as vis
@@ -130,6 +131,49 @@ def save_videos(gt,pr,visibility,video_dir):
 save_animation = False
 resolution = (800,800)
 
+def test_forecast(model, test_loader, logger, tb_writer, epoch, current_step):
+    """MPJPE of the forecasting model over every val window, per future frame and per task.
+    The baseline holds the last observed (input) skeleton for every future frame."""
+    err_sum, base_sum, count = 0, 0, 0
+    task_err, task_count = {}, {}
+    for test_data in tqdm(test_loader):
+        model.feed_data(test_data, test=True)
+        model.test()
+        gt_position = model.current_gt()['position']
+        predicted_position = model.current_prediction()['position']
+        last_input = model.L[:, -1, :51].reshape(-1, 1, 17, 3)
+        # B x future x 17, zero for the joints without annotation
+        err = model.visible*torch.sqrt(torch.sum(torch.square(gt_position-predicted_position), axis=-1))
+        base = model.visible*torch.sqrt(torch.sum(torch.square(gt_position-last_input), axis=-1))
+        err_sum = err_sum + err.sum(axis=(0, 2))
+        base_sum = base_sum + base.sum(axis=(0, 2))
+        count = count + model.visible.sum(axis=(0, 2))
+        for task, e, c in zip(test_data['task_name'], err.sum(axis=(1, 2)).tolist(), model.visible.sum(axis=(1, 2)).tolist()):
+            task_err[task] = task_err.get(task, 0) + e
+            task_count[task] = task_count.get(task, 0) + c
+
+    per_frame = (err_sum/count.clamp(min=1)).cpu()
+    pos_error = (err_sum.sum()/count.sum()).item()
+    pos_error_baseline = (base_sum.sum()/count.sum()).item()
+    for task in sorted(task_err):
+        if task_count[task] > 0:
+            logger.info('<epoch:{:3d}, iter:{:8,d}, Task: {}, MPJPE[cm]: {:<.5f}'.format(
+                epoch, current_step, task, task_err[task]/task_count[task]*100))
+            if tb_writer is not None:
+                tb_writer.add_scalar('val_task_MPJPE_cm/' + task, task_err[task]/task_count[task]*100, current_step)
+    logger.info('<epoch:{:3d}, iter:{:8,d}, MPJPE per future frame [cm]: {}'.format(
+        epoch, current_step, ' '.join('t+{}:{:.2f}'.format(k+1, e*100) for k, e in enumerate(per_frame.tolist()))))
+    logger.info('<epoch:{:3d}, iter:{:8,d}, Average positional error [cm]: {:<.5f}, Positional error baseline (last input pose) [cm]: {:<.5f}\n'.format(
+        epoch, current_step, pos_error*100, pos_error_baseline*100))
+    if tb_writer is not None:
+        tb_writer.add_scalar('val/MPJPE_cm', pos_error*100, current_step)
+        tb_writer.add_scalar('val/baseline_MPJPE_cm', pos_error_baseline*100, current_step)
+        for k, e in enumerate(per_frame.tolist()):
+            tb_writer.add_scalar('val_future_MPJPE_cm/t+{:02d}'.format(k+1), e*100, current_step)
+        tb_writer.flush()
+    wandb.log({'MPJPE':pos_error*100,'MPJPE_baseline':pos_error_baseline*100})
+    return pos_error
+
 def main(json_path='options/train_egocast_imu.json'):
 
     '''
@@ -213,6 +257,13 @@ def main(json_path='options/train_egocast_imu.json'):
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
+
+    # ----------------------------------------
+    # forecasting: stage-1 predictions as input
+    # ----------------------------------------
+    forecasting = opt['model'] == 'egocast_forecast'
+    if forecasting and opt['stage1']:
+        prepare_stage1(opt, logger_name)
 
 
     '''
@@ -318,6 +369,17 @@ def main(json_path='options/train_egocast_imu.json'):
         if lr_after < lr_before:
             logger.info('No improvement on [{:s}]: lr reduced {:.3e} -> {:.3e}'.format(plateau_monitor, lr_before, lr_after))
 
+    def finish_test(pos_error):
+        nonlocal best_pos_error, best_step, test_first
+        if pos_error < best_pos_error:
+            best_pos_error = pos_error
+            best_step = current_step
+            logger.info('New best positional error {:.5f} cm at iter {:,d}: saving best model.'.format(best_pos_error*100, best_step))
+            model.save('best')
+        if use_plateau and plateau_monitor == 'val' and not test_first:
+            step_plateau(pos_error)
+        test_first = False
+
     # tensorboard: on unless "tensorboard": false in the option json.
     # purge_step drops events past the resume step left over from an interrupted run
     tb_writer = None
@@ -397,7 +459,11 @@ def main(json_path='options/train_egocast_imu.json'):
             # -------------------------------
             # 6) testing
             # -------------------------------
-            if current_step % opt['train']['checkpoint_test'] == 0:
+            if current_step % opt['train']['checkpoint_test'] == 0 and forecasting:
+                test_step+=1
+                finish_test(test_forecast(model, test_loader, logger, tb_writer, epoch, current_step))
+
+            elif current_step % opt['train']['checkpoint_test'] == 0:
 
                 pos_error = []
                 vel_error = []
@@ -462,7 +528,7 @@ def main(json_path='options/train_egocast_imu.json'):
                         pos_error.append(pos_error_)
                         pos_error_baseline.append(pos_error_baseline_)
                         vel_error.append(vel_error_)
-                        tasks.append(str(test_data['task'].numpy()[0])[0])
+                        tasks.append(test_data['task_name'][0])
 
                     visible = model.visible.squeeze(0).unsqueeze(2).repeat(1,1,3)
                     visible[visible!=1]=torch.nan
@@ -485,16 +551,15 @@ def main(json_path='options/train_egocast_imu.json'):
                 with open(baseline_path, 'w') as fp:
                     json.dump(baseline_dict, fp)
 
-                activities ={'1':'Cooking','2':'Health','3':'Campsite','4':'Bike repair','5':'Music','6':'Basketball','7':'Bouldering','8':'Soccer','9':'Dance'}
-                for task_num in range(0,10):
-                    task_ids = [i for i, j in enumerate(tasks) if j == str(task_num)]
+                for task_name in sorted(set(tasks)):
+                    task_ids = [i for i, j in enumerate(tasks) if j == task_name]
                     if len(task_ids)>0:
                         pos_ = torch.stack(pos_error)[task_ids].cpu().numpy()
                         vel_ = torch.stack(vel_error)[task_ids].cpu().numpy()
                         pos_b = torch.stack(pos_error_baseline)[task_ids].cpu().numpy()
-                        logger.info('<epoch:{:3d}, iter:{:8,d}, Task: {}, Samples: {}, MPJPE[cm]: {:<.5f}, baseline MPJPE[cm]: {:<.5f}, MPJVE [cm/s]: {:<.5f}\n'.format(epoch, current_step,activities[str(task_num)],len(task_ids), (pos_.mean())*100, (pos_b.mean())*100, (vel_.mean())*100))
+                        logger.info('<epoch:{:3d}, iter:{:8,d}, Task: {}, Samples: {}, MPJPE[cm]: {:<.5f}, baseline MPJPE[cm]: {:<.5f}, MPJVE [cm/s]: {:<.5f}\n'.format(epoch, current_step,task_name,len(task_ids), (pos_.mean())*100, (pos_b.mean())*100, (vel_.mean())*100))
                         if tb_writer is not None:
-                            tb_writer.add_scalar('val_task_MPJPE_cm/' + activities[str(task_num)], pos_.mean()*100, current_step)
+                            tb_writer.add_scalar('val_task_MPJPE_cm/' + task_name, pos_.mean()*100, current_step)
                         
 
                 
@@ -511,14 +576,7 @@ def main(json_path='options/train_egocast_imu.json'):
                     tb_writer.add_scalar('val/MPJVE_cm_s', float(vel_error)*100, current_step)
                     tb_writer.add_scalar('val/baseline_MPJPE_cm', float(pos_error_baseline)*100, current_step)
                     tb_writer.flush()
-                if pos_error.item() < best_pos_error:
-                    best_pos_error = pos_error.item()
-                    best_step = current_step
-                    logger.info('New best positional error {:.5f} cm at iter {:,d}: saving best model.'.format(best_pos_error*100, best_step))
-                    model.save('best')
-                if use_plateau and plateau_monitor == 'val' and not test_first:
-                    step_plateau(pos_error.item())
-                test_first = False
+                finish_test(pos_error.item())
 
         epoch += 1
 

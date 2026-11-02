@@ -217,26 +217,7 @@ class ModelEgoCast(ModelBase):
         
         self.G_optimizer.zero_grad()
         self.netG_forward()
-        
-        if not self.opt['netG']['use_rot']:
-            global_orientation_loss = (self.visible[:,-1]*self.G_lossfn(self.E_global_orientation.reshape(self.gt.shape[0],17,3), self.gt[:,-1]).mean(axis=2))
-            
-            #the avg error over joints that actually have annotation. 
-            #without it missing joints would make loss smaller than it really is
-            
-            global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum() 
-            loss =  global_orientation_loss 
-        else:
-            self.E_skel = self.E_global_orientation[:,:51].reshape(self.gt.shape[0],17,3)
-            self.aria_pos = self.E_global_orientation[:,51:54]
-            self.aria_rot = self.E_global_orientation[:,54:]
-            global_orientation_loss = (self.visible[:,-1]*self.G_lossfn(self.E_skel, self.gt[:,-1]).mean(axis=2))
-            global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum()
-            aria_pos_loss = self.G_lossaria(self.aria_pos,self.L[:,-1,:3])
-            aria_rot_loss = self.G_lossaria(self.aria_rot,self.L[:,-1,3:])
-            loss =  10*global_orientation_loss+aria_pos_loss+aria_rot_loss
-            
-
+        loss = self.compute_loss()
         loss.backward()
 
 
@@ -261,13 +242,37 @@ class ModelEgoCast(ModelBase):
             self.netG.apply(regularizer_clip)
 
         self.log_dict['total_loss'] = loss.item()
+
+        if self.opt_train['E_decay'] > 0:
+            self.update_E(self.opt_train['E_decay'])
+
+    # ----------------------------------------
+    # loss of the current batch, fills log_dict with its terms
+    # ----------------------------------------
+    def compute_loss(self):
+        if not self.opt['netG']['use_rot']:
+            global_orientation_loss = (self.visible[:,-1]*self.G_lossfn(self.E_global_orientation.reshape(self.gt.shape[0],17,3), self.gt[:,-1]).mean(axis=2))
+            
+            #the avg error over joints that actually have annotation. 
+            #without it missing joints would make loss smaller than it really is
+            
+            global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum() 
+            loss =  global_orientation_loss 
+        else:
+            self.E_skel = self.E_global_orientation[:,:51].reshape(self.gt.shape[0],17,3)
+            self.aria_pos = self.E_global_orientation[:,51:54]
+            self.aria_rot = self.E_global_orientation[:,54:]
+            global_orientation_loss = (self.visible[:,-1]*self.G_lossfn(self.E_skel, self.gt[:,-1]).mean(axis=2))
+            global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum()
+            aria_pos_loss = self.G_lossaria(self.aria_pos,self.L[:,-1,:3])
+            aria_rot_loss = self.G_lossaria(self.aria_rot,self.L[:,-1,3:])
+            loss =  10*global_orientation_loss+aria_pos_loss+aria_rot_loss
+
         self.log_dict['global_orientation_loss'] = global_orientation_loss.item()
         if self.opt['netG']['use_rot']:
             self.log_dict['aria_pos_loss'] = aria_pos_loss.item()
             self.log_dict['aria_rot_loss'] = aria_rot_loss.item()
-
-        if self.opt_train['E_decay'] > 0:
-            self.update_E(self.opt_train['E_decay'])
+        return loss
 
     # ----------------------------------------
     # test / inference
@@ -411,6 +416,44 @@ class ModelEgoCast(ModelBase):
         return msg
     
 
+
+
+class ModelEgoCastForecast(ModelEgoCast):
+    """Forecasting (stage 2): predicts the next future_frames skeletons + aria poses
+    from a past window of stage-1 skeletons + aria poses (data/dataset_egoexo.py:Dataset_EgoExo_forecast)."""
+
+    def feed_data(self, data, need_H=True, test=False):
+        self.L = data['cond'].to(self.device)           # B x window x (51 + aria)
+        self.gt = data['gt'].to(self.device)            # B x future x 17 x 3
+        self.visible = data['visible'].to(self.device)  # B x future x 17
+        self.aria = data['aria'].to(self.device)        # B x future x aria
+
+    def split_output(self):
+        out = self.E_global_orientation.reshape(self.gt.shape[0], self.gt.shape[1], -1)
+        return out[..., :51].reshape(self.gt.shape), out[..., 51:]
+
+    def compute_loss(self):
+        skel, aria = self.split_output()
+        joint_loss = self.visible*self.G_lossfn(skel, self.gt).mean(axis=-1)
+        # average over the annotated joints of every future frame
+        global_orientation_loss = joint_loss.sum()/self.visible.sum().clamp(min=1)
+        aria_pos_loss = self.G_lossaria(aria[..., :3], self.aria[..., :3])
+        loss = 10*global_orientation_loss + aria_pos_loss
+        self.log_dict['global_orientation_loss'] = global_orientation_loss.item()
+        self.log_dict['aria_pos_loss'] = aria_pos_loss.item()
+        if self.aria.shape[-1] > 3:
+            aria_rot_loss = self.G_lossaria(aria[..., 3:], self.aria[..., 3:])
+            loss = loss + aria_rot_loss
+            self.log_dict['aria_rot_loss'] = aria_rot_loss.item()
+        return loss
+
+    def test(self):
+        self.netG.eval()
+        with torch.no_grad():
+            self.netG_forward()
+        self.predicted_position, self.predicted_aria = self.split_output()
+        self.gt_position = self.gt
+        self.netG.train()
 
 
 class ModelEgoCastEval(ModelBase):
