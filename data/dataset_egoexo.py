@@ -346,18 +346,24 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
     """Forecasting (stage 2): a past window of skeletons + aria poses -> the next future_frames.
 
     The past skeletons are the stage-1 (current-frame estimation) predictions read from
-    opt['stage1_pred'] when pred_input is true, otherwise the ground truth.
+    opt['stage1_pred'] when pred_input is true, otherwise the ground truth. The predictions are
+    converted from the stage-1 coordinates (opt['stage1_coord']) to the coordinates of this dataset.
     Train: one random anchor per take and epoch. Val: every test_stride-th anchor of every take.
     """
     def __init__(self, opt):
         self.window = opt['window_size']
         self.future = opt['future_frames']
+        # camera json id -> first annotated frame, which defines the 'aria' coordinates of a take
+        self.first_frames = {}
         super(Dataset_EgoExo_forecast, self).__init__(opt, slice_window=self.window + self.future)
         self.pred_input = opt['pred_input']
+        self.stage1_coord = opt.get('stage1_coord', self.coord)
         preds = None
         if self.pred_input:
             print('loading stage-1 predictions from:', opt['stage1_pred'])
             preds = json.load(open(opt['stage1_pred']))
+            if self.stage1_coord != self.coord:
+                print('converting stage-1 predictions from coord [{}] to [{}]'.format(self.stage1_coord, self.coord))
 
         self.takes = {}
         no_pred = 0
@@ -379,7 +385,7 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                 'gt': skeletons,
                 'visible': torch.Tensor(np.array(flags)),
                 'aria': torch.Tensor(np.array([self.trajectories[take_uid][f] for f in frames])),
-                'skel_in': torch.Tensor(np.array([body[f] for f in frames])) if preds is not None else skeletons}
+                'skel_in': torch.Tensor(self.to_coord(take_uid, frames, np.array([body[f] for f in frames]))) if preds is not None else skeletons}
         del preds
         self.takes_uids_forecast = list(self.takes.keys())
 
@@ -389,6 +395,34 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                         for anchor in range(self.window - 1, len(self.takes[take_uid]['frames']) - self.future, stride)]
         print('Forecast takes: {}, anchors: {}, takes without stage-1 predictions: {}'.format(
             len(self.takes), len(self.anchors), no_pred))
+
+    def translate_poses(self, anno, cams, coord, use_rot=False):
+        self.first_frames[id(cams)] = next(iter(anno))
+        return super(Dataset_EgoExo_forecast, self).translate_poses(anno, cams, coord, use_rot)
+
+    def world_to_coord(self, coord, T_first, T_frames):
+        """Per-frame 4x4 transforms from world to `coord`, as applied to the joints in translate_poses."""
+        if coord == 'global':
+            return np.repeat(np.eye(4)[None], len(T_frames), axis=0)
+        if coord == 'aria':
+            return np.repeat(T_first[None], len(T_frames), axis=0)
+        return T_frames
+
+    def to_coord(self, take_uid, frames, skeletons):
+        """Convert T x 17 x 3 stage-1 skeletons from the stage-1 coordinates to self.coord."""
+        if self.stage1_coord == self.coord:
+            return skeletons
+        cams = self.cameras[take_uid]
+        aria_key = next(key for key in cams if "aria" in key)
+        extrinsics = cams[aria_key]['camera_extrinsics']
+        def to_4x4(extrinsic):
+            T = np.eye(4)
+            T[:3, :] = np.array(extrinsic)
+            return T
+        T_first = to_4x4(extrinsics[self.first_frames[id(cams)]])
+        T_frames = np.stack([to_4x4(extrinsics[f]) for f in frames])
+        T = self.world_to_coord(self.coord, T_first, T_frames) @ np.linalg.inv(self.world_to_coord(self.stage1_coord, T_first, T_frames))
+        return np.einsum('tij,tkj->tki', T[:, :3, :3], skeletons) + T[:, None, :3, 3]
 
     def __getitem__(self, index):
         if self.split == "train":
@@ -408,6 +442,7 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                 'task': torch.tensor(self.takes_metadata[take_uid]['task_id']),
                 'task_name': self.takes_metadata[take_uid]['parent_task_name'],
                 'take_uid': take_uid,
+                'anchor': anchor,
                 't': take['frames'][anchor]}
 
     def __len__(self):

@@ -432,15 +432,25 @@ class ModelEgoCastForecast(ModelEgoCast):
         out = self.E_global_orientation.reshape(self.gt.shape[0], self.gt.shape[1], -1)
         return out[..., :51].reshape(self.gt.shape), out[..., 51:]
 
+    def skeleton_loss(self, skel, gt):
+        # average over the annotated joints of every future frame
+        joint_loss = self.visible*self.G_lossfn(skel, gt).mean(axis=-1)
+        return joint_loss.sum()/self.visible.sum().clamp(min=1)
+
     def compute_loss(self):
         skel, aria = self.split_output()
-        joint_loss = self.visible*self.G_lossfn(skel, self.gt).mean(axis=-1)
-        # average over the annotated joints of every future frame
-        global_orientation_loss = joint_loss.sum()/self.visible.sum().clamp(min=1)
+        global_orientation_loss = self.skeleton_loss(skel, self.gt)
         aria_pos_loss = self.G_lossaria(aria[..., :3], self.aria[..., :3])
-        loss = 10*global_orientation_loss + aria_pos_loss
         self.log_dict['global_orientation_loss'] = global_orientation_loss.item()
         self.log_dict['aria_pos_loss'] = aria_pos_loss.item()
+        if self.opt['datasets']['train']['norm']:
+            # skeletons relative to the (predicted / ground truth) camera position: favours good poses,
+            # while the global term favours good trajectories
+            norm_orientation_loss = self.skeleton_loss(skel - aria[..., None, :3], self.gt - self.aria[..., None, :3])
+            self.log_dict['norm_orientation_loss'] = norm_orientation_loss.item()
+            loss = 10*global_orientation_loss + 10*norm_orientation_loss + aria_pos_loss
+        else:
+            loss = 10*global_orientation_loss + 10*aria_pos_loss
         if self.aria.shape[-1] > 3:
             aria_rot_loss = self.G_lossaria(aria[..., 3:], self.aria[..., 3:])
             loss = loss + aria_rot_loss

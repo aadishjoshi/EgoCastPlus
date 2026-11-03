@@ -144,8 +144,10 @@ Each training sample uses `window_size` past frames of [predicted skeleton (17×
 | `window_size` | past frames given to the forecaster |
 | `future_frames` | frames to forecast; `netG.input_dim` must be 51 + camera-pose size (58 with `use_rot`) |
 | `pred_input` | `true`: current-frame model predictions as input; `false`: ground-truth skeletons |
-| `coord` | must be the same as in the current-frame run, since its predictions are in those coordinates |
+| `coord` | `aria` (first-frame camera), `global`, or `null` (per-frame camera). Current-frame predictions are converted from the coordinates of their own run to this one |
+| `norm` (train only) | also compare skeletons relative to the camera position (pose term), on top of the global term (trajectory term) |
 | `test_stride` (test only) | evaluate a forecast window ending at every `test_stride`-th frame |
+| `fps` (test only) | frame rate of the pose annotations (10 for EgoExo-4D), used for the velocity error |
 
 Takes with fewer than `window_size + future_frames` annotated frames are skipped.
 
@@ -154,10 +156,46 @@ Takes with fewer than `window_size + future_frames` annotated frames are skipped
 Every `checkpoint_test` iterations the training log and TensorBoard report:
 - the average MPJPE over all forecast frames;
 - MPJPE at each future frame (`val_future_MPJPE_cm/t+k`);
+- MPJVE between consecutive forecast frames, and the error of the forecast camera position;
 - MPJPE per activity, using the activity names from `takes.json`;
 - a baseline that keeps the last input pose fixed for every future frame.
 
 The best checkpoint is saved as `models/best_G.pth`.
+
+### Visualization
+
+1. **Export forecasts.**
+   - **During training:** if `datasets.test.save_stride` is set, each validation writes the forecasts of every `save_stride`-th window to `<path.root>/<task>/videos/val_forecast.json`. That file always holds the latest checkpoint's forecasts.
+   - **For a specific checkpoint**, best one by default:
+
+    ```bash
+   python main_test_forecast.py -opt options/aj_experiments/train_egocast_forecasting.json
+   python main_test_forecast.py -opt options/aj_experiments/train_egocast_forecasting.json \
+       --checkpoint results/results_EgoCast_15Frames/EgoExo/models/20000_G.pth --save_stride 5
+   ```
+
+   This writes `videos/val_forecast_<checkpoint name>.json` and logs the same metrics as validation to `test_forecast.log`. Use `--out` to change the output path.
+
+2. **Render:**
+
+    ```bash
+   python visualize_forecast.py --forecast_json results/results_EgoCast_15Frames/EgoExo/videos/val_forecast_best_G.json
+   python visualize_forecast.py --select worst --num_takes 3 --stride 2   # 3 highest-error takes, every 2nd window
+   python visualize_forecast.py --summary_only
+   ```
+
+   Output goes to `<path.root>/<task>/forecast_visualizations/<json name>/`:
+   - **`summary/`:**
+     - MPJPE vs forecast horizon, and per activity, for the forecast and the last-observed-pose baseline;
+     - filmstrips of the best and worst windows (the forecast at several horizons next to the ground truth);
+     - `metrics.json`.
+   - **`<take_name>/`:** one image per saved window plus a GIF that slides along the take. Each image shows:
+     - the ego frame at the last observed frame;
+     - a 3D view of the observed past, the forecast at the end of the horizon, the ground truth, and the head paths;
+     - a bird's-eye view of the camera trajectory;
+     - that window's MPJPE vs horizon.
+
+   Selection flags are the same as in `visualize_results.py` (`--takes`, `--num_takes`, `--select`, `--stride`, `--max_windows`, `--workers`).
 ## Citations
 
 If you find EgoCast useful for your work please cite:

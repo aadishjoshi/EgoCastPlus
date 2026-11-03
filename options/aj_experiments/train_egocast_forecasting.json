@@ -34,10 +34,11 @@
       , "use_aria":true
       ,"use_pseudo":false
       ,"use_rot":true
-      ,"coord": null                    // must match the stage-1 run (it was trained with null)
+      ,"coord": "aria"                  // "aria": first-frame camera coordinates, "global", null: per-frame camera; stage-1 predictions are converted to it
       ,"future_frames":15               // number of future frames to forecast
       ,"output":"skeleton"
       ,"pred_input":true                // true: stage-1 skeletons as input, false: ground truth skeletons
+      ,"norm":true                      // add the loss on skeletons relative to the camera position
     }
     , "test": {
       "name": "test_dataset"            // just name
@@ -53,11 +54,13 @@
       , "split": "val"
       ,"use_pseudo":false
       ,"use_rot":true
-      ,"coord": null                    // must match the stage-1 run
+      ,"coord": "aria"
       ,"future_frames":15
       ,"output":"skeleton"
       ,"pred_input":true
       ,"test_stride":1                  // evaluate a window ending at every test_stride-th frame
+      ,"fps":10                         // frame rate of the pose annotations, for the velocity error
+      ,"save_stride":10                 // save the forecasts of every save_stride-th window for visualize_forecast.py (null: don't save)
     }
   }
 

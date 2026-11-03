@@ -1,0 +1,125 @@
+import os
+import json
+import torch
+import numpy as np
+from tqdm import tqdm
+
+'''
+# --------------------------------------------
+# evaluation of the forecasting model (stage 2), shared by main_train_egocast.py and main_test_forecast.py
+# --------------------------------------------
+'''
+
+
+def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, current_step=0,
+                      save_path=None, save_stride=1, meta=None):
+    """MPJPE of the forecasting model over every val window, per future frame and per task,
+    MPJVE over consecutive future frames and the error of the forecast camera position.
+    The baseline holds the last observed (input) skeleton for every future frame.
+
+    With save_path, the forecasts of every window whose anchor (last observed frame index) is a
+    multiple of save_stride are written there with write_forecasts, for visualize_forecast.py.
+    Returns the metrics (in meters)."""
+    err_sum, base_sum, count = 0, 0, 0
+    vel_sum, vel_count = 0, 0
+    aria_sum, aria_count = 0, 0
+    task_err, task_count = {}, {}
+    forecasts = {}
+    for test_data in tqdm(test_loader):
+        model.feed_data(test_data, test=True)
+        model.test()
+        gt_position = model.current_gt()['position']
+        predicted_position = model.current_prediction()['position']
+        last_input = model.L[:, -1, :51].reshape(-1, 1, 17, 3)
+        # B x future x 17, zero for the joints without annotation
+        err = model.visible*torch.sqrt(torch.sum(torch.square(gt_position-predicted_position), axis=-1))
+        base = model.visible*torch.sqrt(torch.sum(torch.square(gt_position-last_input), axis=-1))
+        err_sum = err_sum + err.sum(axis=(0, 2))
+        base_sum = base_sum + base.sum(axis=(0, 2))
+        count = count + model.visible.sum(axis=(0, 2))
+        # velocities between consecutive future frames, for joints annotated in both
+        vel_visible = model.visible[:, 1:]*model.visible[:, :-1]
+        vel_err = torch.sqrt(torch.sum(torch.square(torch.diff(gt_position, dim=1)-torch.diff(predicted_position, dim=1)), axis=-1))*fps
+        vel_sum = vel_sum + (vel_visible*vel_err).sum()
+        vel_count = vel_count + vel_visible.sum()
+        aria_err = torch.sqrt(torch.sum(torch.square(model.aria[..., :3]-model.predicted_aria[..., :3]), axis=-1))
+        aria_sum = aria_sum + aria_err.sum()
+        aria_count = aria_count + aria_err.numel()
+        for task, e, c in zip(test_data['task_name'], err.sum(axis=(1, 2)).tolist(), model.visible.sum(axis=(1, 2)).tolist()):
+            task_err[task] = task_err.get(task, 0) + e
+            task_count[task] = task_count.get(task, 0) + c
+        if save_path:
+            for i, (take_uid, anchor) in enumerate(zip(test_data['take_uid'], test_data['anchor'].tolist())):
+                if anchor % save_stride == 0:
+                    forecasts.setdefault(take_uid, {})[anchor] = {
+                        'pred': predicted_position[i].cpu().numpy(),
+                        'aria': model.predicted_aria[i].cpu().numpy()}
+
+    per_frame = (err_sum/count.clamp(min=1)).cpu()
+    metrics = {
+        'MPJPE': (err_sum.sum()/count.sum()).item(),
+        'MPJVE': (vel_sum/vel_count).item(),
+        'aria': aria_sum.item()/aria_count,
+        'MPJPE_baseline': (base_sum.sum()/count.sum()).item(),
+        'MPJPE_per_frame': per_frame.tolist(),
+        'MPJPE_baseline_per_frame': (base_sum/count.clamp(min=1)).cpu().tolist(),
+        'MPJPE_per_task': {task: task_err[task]/task_count[task] for task in sorted(task_err) if task_count[task] > 0},
+    }
+
+    for task, e in metrics['MPJPE_per_task'].items():
+        logger.info('<epoch:{:3d}, iter:{:8,d}, Task: {}, MPJPE[cm]: {:<.5f}'.format(epoch, current_step, task, e*100))
+        if tb_writer is not None:
+            tb_writer.add_scalar('val_task_MPJPE_cm/' + task, e*100, current_step)
+    logger.info('<epoch:{:3d}, iter:{:8,d}, MPJPE per future frame [cm]: {}'.format(
+        epoch, current_step, ' '.join('t+{}:{:.2f}'.format(k+1, e*100) for k, e in enumerate(metrics['MPJPE_per_frame']))))
+    logger.info('<epoch:{:3d}, iter:{:8,d}, Average positional error [cm]: {:<.5f}, Average velocity error [cm/s]: {:<.5f}, Average aria position error [cm]: {:<.5f}, Positional error baseline (last input pose) [cm]: {:<.5f}\n'.format(
+        epoch, current_step, metrics['MPJPE']*100, metrics['MPJVE']*100, metrics['aria']*100, metrics['MPJPE_baseline']*100))
+    if tb_writer is not None:
+        tb_writer.add_scalar('val/MPJPE_cm', metrics['MPJPE']*100, current_step)
+        tb_writer.add_scalar('val/MPJVE_cm_s', metrics['MPJVE']*100, current_step)
+        tb_writer.add_scalar('val/aria_position_error_cm', metrics['aria']*100, current_step)
+        tb_writer.add_scalar('val/baseline_MPJPE_cm', metrics['MPJPE_baseline']*100, current_step)
+        for k, e in enumerate(metrics['MPJPE_per_frame']):
+            tb_writer.add_scalar('val_future_MPJPE_cm/t+{:02d}'.format(k+1), e*100, current_step)
+        tb_writer.flush()
+
+    if save_path:
+        write_forecasts(save_path, test_loader.dataset, forecasts, dict(meta or {}, fps=fps, save_stride=save_stride, metrics=metrics))
+        logger.info('Saved the forecasts of {:,d} windows to [{:s}]'.format(sum(len(f) for f in forecasts.values()), save_path))
+    return metrics
+
+
+def to_list(x, visible=None):
+    """Rounded nested lists for json; joints without annotation become null."""
+    x = np.round(np.asarray(x, dtype=np.float64), 4)
+    if visible is not None:
+        x = np.where(np.asarray(visible)[..., None] > 0, x, np.nan)
+    return [[None if np.isnan(v).any() else v.tolist() for v in frame] for frame in x] if x.ndim == 3 else x.tolist()
+
+
+def write_forecasts(save_path, dataset, forecasts, meta):
+    """{"meta": {window_size, future_frames, coord, ..., metrics},
+        "takes": {take_uid: {take_name, task_name, frames, input, gt, aria,
+                             forecasts: {anchor: {pred: future x 17 x 3, aria: future x A}}}}}
+    input / gt / aria hold every frame of the take: the window ending at anchor is input[anchor-window+1: anchor+1]
+    and its targets are gt[anchor+1: anchor+1+future_frames]."""
+    takes = {}
+    for take_uid, take_forecasts in forecasts.items():
+        take = dataset.takes[take_uid]
+        metadata = dataset.takes_metadata[take_uid]
+        takes[take_uid] = {
+            'take_name': metadata['take_name'],
+            'task_name': metadata['parent_task_name'],
+            'frames': take['frames'],
+            'input': to_list(take['skel_in']),
+            'gt': to_list(take['gt'], take['visible']),
+            'aria': to_list(take['aria']),
+            'forecasts': {str(anchor): {'pred': to_list(f['pred']), 'aria': to_list(f['aria'])}
+                          for anchor, f in sorted(take_forecasts.items())}}
+    meta = dict(meta, window_size=dataset.window, future_frames=dataset.future, coord=dataset.coord,
+                pred_input=dataset.pred_input, split=dataset.split)
+    os.makedirs(os.path.dirname(save_path) or '.', exist_ok=True)
+    tmp_path = save_path + '.tmp'
+    with open(tmp_path, 'w') as fp:
+        json.dump({'meta': meta, 'takes': takes}, fp)
+    os.replace(tmp_path, save_path)
