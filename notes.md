@@ -302,6 +302,193 @@ A take needs ≥ **80 + 15 = 95** entries for even one window (`len(frames) < wi
 
 ---
 
+## 8. The `max_gap` parameter (branch `aj_extentions1`)
+
+`max_gap` is the largest jump between two neighbouring annotated frames that still counts as continuous motion.
+A bigger jump is a break in the sequence, and frames on the far side of the break are treated as padding.
+Set per dataset (`datasets.train` / `datasets.test`); default `null` = never cut (original behaviour).
+
+### Problem it fixes
+Poses are annotated every 3rd video frame, so consecutive frame IDs normally differ by 3
+(`1406, 1409, 1412`). Missing annotations make bigger steps (`1412 → 1418` skips one pose). A window is
+80 consecutive *entries*, not 80 consecutive video frames, so without a cut one window could join motion
+seconds or minutes apart (worst val window ≈ 10 min), and the model treated it as smooth.
+
+### How it works (`Dataset_EgoExo_forecast`, `data/dataset_egoexo.py`)
+1. **Split each take into segments.** Take the differences between consecutive frame IDs; every difference
+   above `max_gap` starts a new segment (`take['segment']`):
+   ```
+   frame_ids: 1406 1409 1412 1418 1421 | 2900 2903 2906 ...
+   diffs:          3    3    6    3    1479   3    3
+   segment:     0    0    0    0    0  |  1    1    1  ...
+   ```
+   With `max_gap: 15`, the jump of 6 is fine; 1479 starts segment 1.
+2. **Only the anchor's segment counts as real** (`real_counts()`):
+   - **Past:** window frames from an earlier segment become left padding (`past_mask = 0`).
+   - **Future:** frames after the next break become right padding (`future_mask = 0`, `visible = 0`).
+3. **Same thresholds still apply:** the anchor is used only if, after cutting, it still has ≥ `min_past` real
+   past frames and ≥ `min_future` real future frames.
+
+Example, `max_gap: 15`, anchor 30 entries after a big jump:
+```
+past window (80):   [ 50 frames from before the jump → PAD | 30 real ]
+future (15):        [ 15 real ]     → kept, counted as a padded window
+```
+
+### Why 15
+Units are **video frames** (30 fps): 15 = 0.5 s = up to 4 missing poses in a row. Val gap distribution:
+
+| gap (video frames) | 3 | 6 | 9 | 12 | 15 | > 15 |
+|---|---|---|---|---|---|---|
+| count | 36,328 | 819 | 44 | 13 | 6 | **198** |
+
+Almost all steps are the normal 3; short dropouts (6–15) are rare and plausibly the same motion; the 198 larger
+jumps are the real breaks. 15 sits at that boundary — a judgment call.
+
+### What it changes
+- With `max_gap: 15`, only **9,491 of the original 20,588** val windows stay full; the other ~11k crossed one of
+  the 198 large gaps. → "full window" MPJPE in the new run is **not comparable** with the old MPJPE.
+- Small gaps (≤ 15) aren't cut, but the model still sees them when `pos_encoding` includes `time`: `dt` holds
+  each frame's real time before the anchor, so a skipped pose shows up as a 0.2 s step instead of 0.1 s.
+
+### Tuning
+- **Lower** (e.g. 6): stricter continuity; more windows padded, fewer full.
+- **Higher** (e.g. 30 or 90): more full windows, more stitched-together motion.
+- Since the time encoding handles small gaps, `max_gap` mainly needs to stop the large jumps; anything ~15–30
+  should behave similarly (only 19 gaps lie between 6 and 15).
+
+---
+
+## 9. `pos_encoding: "learned+time"` and `time_scale: 10` (branch `aj_extentions1`)
+
+**Not spatial — temporal.** Spatial information is already in the input values: each frame's 58 numbers are
+xyz joint positions + camera pose, and each joint always occupies the same slots, so `linear_embedding` knows
+which numbers belong to which joint. What was missing is **order**: self-attention treats its inputs as an
+unordered set (shuffle the 80 frames → same outputs, shuffled). The original `network_future.py` had no
+positional encoding, so attention couldn't tell "1 s ago" from "now".
+
+### `pos_encoding: "learned+time"` — two signals added to each frame's embedding
+After `linear_embedding` (58 → 256), each of the 80 tokens gets:
+
+**1. `learned` — which slot in the window**
+```python
+self.pos_embedding = nn.Parameter(torch.zeros(1, 80, 256))   # one trainable vector per slot
+x = x + self.pos_embedding
+```
+Slot 79 = anchor, slot 0 = oldest. Tells the model "I'm the 5th frame from the end", not how much real time that is.
+
+**2. `time` — seconds before the anchor**
+```python
+dt = (frame_id - anchor_id) / 30                               # e.g. -8.3 ... 0 s, from the dataset
+x = x + Linear(sinusoidal_embedding(dt * time_scale, 256))
+```
+`dt` is real time, so a missing pose (6-frame step) shows up as 0.2 s instead of 0.1 s. The sinusoidal encoding
+turns the number into 256 sin/cos values at different frequencies; a trainable `Linear` maps it to a useful form.
+
+Without gaps the two agree (slot k ↔ (k − 79) × 0.1 s). They differ with small gaps below `max_gap` (only
+`time` sees them) and near padding (`learned` still knows a slot's distance from the anchor).
+
+### `time_scale: 10` — the unit of `dt` fed to the sinusoids
+The fastest sinusoid has a period of ~6.3 *units*; the rest are slower. `time_scale` sets the unit:
+
+| `time_scale` | 1 unit | fastest period | neighbouring frames (0.1 s apart) |
+|---|---|---|---|
+| 1 (raw seconds) | 1 s | 6.3 s | phase differs by 0.1 rad → almost indistinguishable |
+| **10** | 0.1 s = 1 pose frame | 0.63 s | phase differs by 1 rad → clearly distinguishable |
+
+`10` makes one unit = one pose step at 10 fps, so the encoding resolves individual frames while slower
+frequencies still cover the ~8 s window — same scale as the original Transformer (1 unit = 1 token position).
+
+### Pitfall
+Padded slots have `dt = 0`, same as the anchor. With `use_mask: true` (pad config) it doesn't matter — attention
+ignores padded slots. With `pos_encoding: "time"` and `use_mask: false`, padding would look like extra copies of
+"now"; in that combination use masking or add `learned`.
+
+---
+
+## 10. "Positional error baseline (last input pose)" and per-horizon results
+
+The **constant-pose (zero-velocity) baseline**: take the skeleton at the anchor (last observed frame) and predict
+it for all 15 future frames. A learned forecaster is only useful if it beats this.
+
+### Where it's computed — `evaluate_forecast()`, `utils/utils_forecast.py`
+```python
+last_input = model.L[:, -1, :51].reshape(-1, 1, 17, 3)     # anchor frame's skeleton from the input window
+err  = model.visible*||gt_position - predicted_position||  # forecaster
+base = model.visible*||gt_position - last_input||          # baseline: same pose for every future frame
+```
+- `model.L[:, -1, :51]` = last frame of the input `cond`, skeleton part only (drops the 7 camera-pose numbers);
+  the `1` broadcasts it across all 15 future frames.
+- Averaged exactly like the forecaster MPJPE (same windows, same visible mask). Logged as
+  `Positional error baseline (last input pose) [cm]`; TensorBoard `val/baseline_MPJPE_cm`; per horizon in
+  `MPJPE_baseline_per_frame` (metrics dict only, not in the log line). `visualize_forecast.py` recomputes it as
+  `input[anchor]`.
+- With `pred_input: true` the last pose is **stage 1's estimate**, so the baseline includes stage-1 error at the
+  anchor (present even at t+1) + how far the person moves in 1.5 s. With `pred_input: false` only the motion part.
+- Independent of the forecaster's weights → identical at every evaluation.
+
+### Results — `logs/run_forecasting_20261102_1e5.log` (50 evaluations)
+| | MPJPE [cm] |
+|---|---|
+| Forecaster (best → worst) | 16.39 → 17.04 |
+| **Baseline (last input pose)** | **14.79** |
+
+**The forecaster never beat the baseline** (~1.6 cm worse) and didn't improve with training
+(16.39 at iter 1,000 → 16.59 at 50,000).
+
+Best checkpoint (`best_G.pth`) = **iter 1,000** (first evaluation, never beaten):
+
+| t+1 | t+2 | t+3 | t+4 | t+5 | t+6 | t+7 | t+8 | t+9 | t+10 | t+11 | t+12 | t+13 | t+14 | t+15 | avg |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 16.09 | 16.22 | 16.20 | 16.22 | 16.32 | 16.34 | 16.40 | 16.46 | 16.45 | 16.36 | 16.38 | 16.52 | 16.52 | 16.66 | 16.66 | 16.39 |
+
+- **Worse already at t+1** (16.09 cm) than the baseline's all-horizon average (14.79 cm); the baseline's t+1 must
+  be well below that → the forecaster doesn't even reproduce the pose it was given.
+- **Nearly flat curve** (+0.57 cm from t+1 to t+15): a good forecaster starts near the last pose and grows with
+  horizon; flat suggests roughly the same pose output regardless of input details.
+- Likely fixes: predict the **offset from the last input pose** (residual) instead of absolute pose; plus the
+  pooling / positional-encoding changes on `aj_extentions1`.
+- Baseline per horizon isn't in the log — needs a re-evaluation of the checkpoint to compare horizon by horizon.
+
+---
+
+## 11. Average velocity error (MPJVE)
+
+**Mean Per-Joint Velocity Error**: how wrong the forecast *motion* is, rather than the positions. Logged as
+`Average velocity error [cm/s]`; TensorBoard `val/MPJVE_cm_s`.
+
+### How it's computed — `evaluate_forecast()`, `utils/utils_forecast.py`
+```python
+vel_visible = model.visible[:, 1:] * model.visible[:, :-1]          # joint annotated in both frames
+vel_err = ||diff(gt_position) - diff(predicted_position)|| * fps    # per joint, per step
+MPJVE = sum(vel_visible * vel_err) / sum(vel_visible)
+```
+1. `torch.diff` over the future frames → per-joint displacement t+1→t+2 … t+14→t+15 (14 steps), GT and forecast.
+2. `× fps` (10) → metres per second.
+3. Euclidean distance between GT and predicted velocity vectors, per joint and step.
+4. Averaged over joints annotated in both frames of a step; ×100 → cm/s in the log.
+
+### What it adds over MPJPE
+- **Constant offset doesn't count:** a forecast 30 cm off but moving exactly right → large MPJPE, **zero** MPJVE.
+  Measures dynamics (direction + speed), not location.
+- **Jitter and frozen motion do count:** shaky forecasts score high even if positions are close on average; a
+  static forecast scores the person's actual speed.
+- Starts at t+1→t+2: the jump from the last observed pose to the first forecast frame isn't included.
+
+### For this model
+- The constant-pose baseline predicts zero velocity → its MPJVE = mean GT joint speed. **Not logged**, so there's
+  no velocity reference yet.
+- The best checkpoint's flat MPJPE curve suggests near-static forecasts → its MPJVE should be close to GT speed;
+  comparing the two would confirm whether it predicts any motion.
+- `logs/run_forecasting_20261102_1e5.log` predates MPJVE, so it isn't in that log.
+
+### Caveat
+`× fps` assumes future frames are 0.1 s apart. Missing poses make real steps ≥ 0.2 s → velocity overstated.
+`main`: nothing prevents it. `aj_extentions1`: `max_gap: 15` caps steps at 0.5 s; padded future frames are
+excluded (`visible = 0`).
+
+---
+
 ## Open follow-ups
 - [ ] Compare forecaster MPJPE vs `MPJPE_baseline` in `logs/run_forecasting_20261102_1e5.log`.
 - [ ] Replace flatten + `AdaptiveAvgPool1d` in `network_future.py` with last-token / temporal mean / CLS token.
@@ -315,3 +502,5 @@ A take needs ≥ **80 + 15 = 95** entries for even one window (`len(frames) < wi
 - [ ] If worthwhile: Laplace-NLL uncertainty head on stage 1, feed confidence into stage 2 (`input_dim: 75`).
 - [ ] Filter / split windows that span large frame-ID gaps (max seen: 18,178 video frames in one window).
 - [ ] Try a smaller `window_size` (35 val takes dropped at 80 + 15; median take gives only ~5 windows).
+- [ ] Re-evaluate `best_G.pth` to get the baseline MPJPE per horizon (not in the log).
+- [ ] Predict the residual from the last input pose instead of the absolute pose.
