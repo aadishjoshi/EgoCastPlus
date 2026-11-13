@@ -427,6 +427,20 @@ class ModelEgoCastForecast(ModelEgoCast):
         self.gt = data['gt'].to(self.device)            # B x future x 17 x 3
         self.visible = data['visible'].to(self.device)  # B x future x 17
         self.aria = data['aria'].to(self.device)        # B x future x aria
+        # padding masks (1 = real frame) and past frame times relative to the anchor [s]
+        self.past_mask = data['past_mask'].to(self.device) if 'past_mask' in data else None      # B x window
+        self.dt = data['dt'].to(self.device) if 'dt' in data else None                          # B x window
+        self.future_mask = (data['future_mask'].to(self.device) if 'future_mask' in data
+                            else torch.ones(self.gt.shape[:2], device=self.device))             # B x future
+        self.full = data['full'] if 'full' in data else torch.ones(self.gt.shape[0], dtype=torch.bool)
+
+    def netG_forward(self):
+        self.E_global_orientation = self.netG(self.L, past_mask=self.past_mask, dt=self.dt)
+
+    def aria_loss(self, pred, gt):
+        # L1 averaged over the real future frames (equals nn.L1Loss() without padding)
+        frame_loss = torch.abs(pred - gt).mean(axis=-1)
+        return (self.future_mask*frame_loss).sum()/self.future_mask.sum().clamp(min=1)
 
     def split_output(self):
         out = self.E_global_orientation.reshape(self.gt.shape[0], self.gt.shape[1], -1)
@@ -440,7 +454,7 @@ class ModelEgoCastForecast(ModelEgoCast):
     def compute_loss(self):
         skel, aria = self.split_output()
         global_orientation_loss = self.skeleton_loss(skel, self.gt)
-        aria_pos_loss = self.G_lossaria(aria[..., :3], self.aria[..., :3])
+        aria_pos_loss = self.aria_loss(aria[..., :3], self.aria[..., :3])
         self.log_dict['global_orientation_loss'] = global_orientation_loss.item()
         self.log_dict['aria_pos_loss'] = aria_pos_loss.item()
         if self.opt['datasets']['train']['norm']:
@@ -452,7 +466,7 @@ class ModelEgoCastForecast(ModelEgoCast):
         else:
             loss = 10*global_orientation_loss + 10*aria_pos_loss
         if self.aria.shape[-1] > 3:
-            aria_rot_loss = self.G_lossaria(aria[..., 3:], self.aria[..., 3:])
+            aria_rot_loss = self.aria_loss(aria[..., 3:], self.aria[..., 3:])
             loss = loss + aria_rot_loss
             self.log_dict['aria_rot_loss'] = aria_rot_loss.item()
         return loss
