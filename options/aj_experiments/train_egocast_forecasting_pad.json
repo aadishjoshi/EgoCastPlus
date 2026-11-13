@@ -1,7 +1,7 @@
 {
   "task": "EgoExo"  //  root/task/videos-models-options
   , "model": "egocast_forecast" // stage 2: forecasting from stage-1 predictions
-  , "gpu_ids": [2,3] //
+  , "gpu_ids": [0,1] //
 
   , "merge_bn": false               // merge BN
   , "merge_bn_startpoint": 45000  // merge BN after N iterations
