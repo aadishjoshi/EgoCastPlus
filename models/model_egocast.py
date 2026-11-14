@@ -420,13 +420,44 @@ class ModelEgoCast(ModelBase):
 
 class ModelEgoCastForecast(ModelEgoCast):
     """Forecasting (stage 2): predicts the next future_frames skeletons + aria poses
-    from a past window of stage-1 skeletons + aria poses (data/dataset_egoexo.py:Dataset_EgoExo_forecast)."""
+    from a past window of stage-1 skeletons + aria poses (data/dataset_egoexo.py:Dataset_EgoExo_forecast).
+
+    netG.velocity (optional, default off):
+      - the input window is expressed relative to the last observed camera position, so the same motion
+        gives the same input wherever the person stands in the take
+      - the network outputs per-frame displacements (velocities) of the joints and the camera position,
+        integrated (cumulative sum) from the last observed pose; the camera rotation is a residual
+        on the last observed rotation
+      - the last layer starts at zero, so training starts from the last-observed-pose baseline
+    train.vel_loss_weight (optional): weight of an L1 loss between predicted and ground-truth joint
+    velocities over consecutive future frames."""
+
+    def __init__(self, opt):
+        super(ModelEgoCastForecast, self).__init__(opt)
+        if self.opt['netG']['velocity'] and self.opt['is_train']:
+            last_layer = self.get_bare_model(self.netG).stabilizer[-1]
+            nn.init.zeros_(last_layer.weight)
+            nn.init.zeros_(last_layer.bias)
 
     def feed_data(self, data, need_H=True, test=False):
         self.L = data['cond'].to(self.device)           # B x window x (51 + aria)
         self.gt = data['gt'].to(self.device)            # B x future x 17 x 3
         self.visible = data['visible'].to(self.device)  # B x future x 17
         self.aria = data['aria'].to(self.device)        # B x future x aria
+
+    def netG_forward(self):
+        if not self.opt['netG']['velocity']:
+            return super(ModelEgoCastForecast, self).netG_forward()
+        B, _, D = self.L.shape
+        last = self.L[:, -1]                            # B x (51 + aria): last observed skeleton + camera
+        origin = last[:, 51:54]                         # last observed camera position
+        # shift the 17 joints and the camera position (18 x 3 values), not the camera rotation;
+        # self.L itself stays untouched: the evaluation reads the last observed pose from it
+        shift = torch.cat([origin.repeat(1, 18), origin.new_zeros(B, D - 54)], dim=1)
+        out = self.netG(self.L - shift[:, None]).reshape(B, self.gt.shape[1], -1)
+        position = last[:, None, :54] + torch.cumsum(out[..., :54], dim=1)
+        rotation = last[:, None, 54:] + out[..., 54:]
+        self.E_global_orientation = torch.cat([position, rotation], dim=-1).reshape(B, -1)
 
     def split_output(self):
         out = self.E_global_orientation.reshape(self.gt.shape[0], self.gt.shape[1], -1)
@@ -455,6 +486,13 @@ class ModelEgoCastForecast(ModelEgoCast):
             aria_rot_loss = self.G_lossaria(aria[..., 3:], self.aria[..., 3:])
             loss = loss + aria_rot_loss
             self.log_dict['aria_rot_loss'] = aria_rot_loss.item()
+        if self.opt_train['vel_loss_weight']:
+            # joint velocities between consecutive future frames, for joints annotated in both
+            vel_visible = self.visible[:, 1:]*self.visible[:, :-1]
+            vel_err = self.G_lossfn(torch.diff(skel, dim=1), torch.diff(self.gt, dim=1)).mean(axis=-1)
+            vel_loss = (vel_visible*vel_err).sum()/vel_visible.sum().clamp(min=1)
+            self.log_dict['vel_loss'] = vel_loss.item()
+            loss = loss + self.opt_train['vel_loss_weight']*vel_loss
         return loss
 
     def test(self):
