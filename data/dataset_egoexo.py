@@ -358,6 +358,11 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
         super(Dataset_EgoExo_forecast, self).__init__(opt, slice_window=self.window + self.future)
         self.pred_input = opt['pred_input']
         self.stage1_coord = opt.get('stage1_coord', self.coord)
+        # jh: training augmentation (default off): random rotation of the whole sample about the vertical
+        # axis through the last observed camera position, and Gaussian noise [m] on the past skeletons
+        self.aug_rot = bool(opt.get('aug_rot')) and self.split == "train"
+        self.aug_noise = (opt.get('aug_noise') or 0) if self.split == "train" else 0
+        assert not self.aug_rot or self.coord in ('aria', 'global'), 'aug_rot needs a gravity-aligned up axis'
         preds = None
         if self.pred_input:
             print('loading stage-1 predictions from:', opt['stage1_pred'])
@@ -385,7 +390,8 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                 'gt': skeletons,
                 'visible': torch.Tensor(np.array(flags)),
                 'aria': torch.Tensor(np.array([self.trajectories[take_uid][f] for f in frames])),
-                'skel_in': torch.Tensor(self.to_coord(take_uid, frames, np.array([body[f] for f in frames]))) if preds is not None else skeletons}
+                'skel_in': torch.Tensor(self.to_coord(take_uid, frames, np.array([body[f] for f in frames]))) if preds is not None else skeletons,
+                'up': self.up_axis(take_uid)}
         del preds
         self.takes_uids_forecast = list(self.takes.keys())
 
@@ -424,6 +430,43 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
         T = self.world_to_coord(self.coord, T_first, T_frames) @ np.linalg.inv(self.world_to_coord(self.stage1_coord, T_first, T_frames))
         return np.einsum('tij,tkj->tki', T[:, :3, :3], skeletons) + T[:, None, :3, 3]
 
+    def up_axis(self, take_uid):
+        """Gravity direction (world +z) in the coordinates of this dataset."""
+        if self.coord != 'aria':
+            return torch.tensor([0., 0., 1.])
+        cams = self.cameras[take_uid]
+        aria_key = next(key for key in cams if "aria" in key)
+        R_first = np.array(cams[aria_key]['camera_extrinsics'][self.first_frames[id(cams)]])[:3, :3]
+        return torch.Tensor(R_first @ np.array([0., 0., 1.]))
+
+    @staticmethod
+    def quat_mul(q1, q2):
+        """Hamilton product of xyzw quaternions (q1: 4, q2: N x 4), so the sign stays continuous over time."""
+        x1, y1, z1, w1 = q1
+        x2, y2, z2, w2 = q2.unbind(-1)
+        return torch.stack([w1*x2 + x1*w2 + y1*z2 - z1*y2,
+                            w1*y2 - x1*z2 + y1*w2 + z1*x2,
+                            w1*z2 + x1*y2 - y1*x2 + z1*w2,
+                            w1*w2 - x1*x2 - y1*y2 - z1*z2], dim=-1)
+
+    def augment(self, take, past, future, anchor):
+        skel_in, gt = take['skel_in'][past].clone(), take['gt'][future].clone()
+        aria_past, aria_future = take['aria'][past].clone(), take['aria'][future].clone()
+        if self.aug_rot:
+            rot = R.from_rotvec(random.uniform(-np.pi, np.pi)*take['up'].numpy())
+            R_up = torch.Tensor(rot.as_matrix())
+            q_up = torch.Tensor(rot.as_quat())
+            center = take['aria'][anchor, :3]
+            turn = lambda p: (p - center) @ R_up.T + center
+            skel_in, gt = turn(skel_in), turn(gt)
+            for aria in (aria_past, aria_future):
+                aria[:, :3] = turn(aria[:, :3])
+                if aria.shape[1] > 3:
+                    aria[:, 3:7] = self.quat_mul(q_up, aria[:, 3:7])
+        if self.aug_noise:
+            skel_in = skel_in + self.aug_noise*torch.randn_like(skel_in)
+        return skel_in, gt, aria_past, aria_future
+
     def __getitem__(self, index):
         if self.split == "train":
             take_uid = self.takes_uids_forecast[index]
@@ -434,11 +477,16 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
         past = slice(anchor - self.window + 1, anchor + 1)
         future = slice(anchor + 1, anchor + 1 + self.future)
 
-        condition = torch.cat([take['skel_in'][past].reshape(self.window, -1), take['aria'][past]], dim=1)
+        if self.aug_rot or self.aug_noise:
+            skel_in, gt, aria_past, aria_future = self.augment(take, past, future, anchor)
+        else:
+            skel_in, gt = take['skel_in'][past], take['gt'][future]
+            aria_past, aria_future = take['aria'][past], take['aria'][future]
+        condition = torch.cat([skel_in.reshape(self.window, -1), aria_past], dim=1)
         return {'cond': condition,
-                'gt': take['gt'][future],
+                'gt': gt,
                 'visible': take['visible'][future],
-                'aria': take['aria'][future],
+                'aria': aria_future,
                 'task': torch.tensor(self.takes_metadata[take_uid]['task_id']),
                 'task_name': self.takes_metadata[take_uid]['parent_task_name'],
                 'take_uid': take_uid,
