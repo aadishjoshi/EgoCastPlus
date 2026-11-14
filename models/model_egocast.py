@@ -422,9 +422,10 @@ class ModelEgoCastForecast(ModelEgoCast):
     """Forecasting (stage 2): predicts the next future_frames skeletons + aria poses
     from a past window of stage-1 skeletons + aria poses (data/dataset_egoexo.py:Dataset_EgoExo_forecast).
 
-    netG.velocity (optional, default off):
+    netG.rel_input (optional, defaults to netG.velocity):
       - the input window is expressed relative to the last observed camera position, so the same motion
         gives the same input wherever the person stands in the take
+    netG.velocity (optional, default off):
       - the network outputs per-frame displacements (velocities) of the joints and the camera position,
         integrated (cumulative sum) from the last observed pose; the camera rotation is a residual
         on the last observed rotation
@@ -446,17 +447,28 @@ class ModelEgoCastForecast(ModelEgoCast):
         self.aria = data['aria'].to(self.device)        # B x future x aria
 
     def netG_forward(self):
-        if not self.opt['netG']['velocity']:
+        opt_net = self.opt['netG']
+        velocity = bool(opt_net['velocity'])
+        # rel_input defaults to velocity, so the earlier velocity configs keep meaning relative input + velocity
+        rel_input = velocity if opt_net['rel_input'] is None else bool(opt_net['rel_input'])
+        if not velocity and not rel_input:
             return super(ModelEgoCastForecast, self).netG_forward()
         B, _, D = self.L.shape
         last = self.L[:, -1]                            # B x (51 + aria): last observed skeleton + camera
-        origin = last[:, 51:54]                         # last observed camera position
-        # shift the 17 joints and the camera position (18 x 3 values), not the camera rotation;
-        # self.L itself stays untouched: the evaluation reads the last observed pose from it
-        shift = torch.cat([origin.repeat(1, 18), origin.new_zeros(B, D - 54)], dim=1)
+        shift = self.L.new_zeros(B, D)
+        if rel_input:
+            # shift the 17 joints and the camera position (18 x 3 values) by the last observed camera
+            # position, not the camera rotation; self.L itself stays untouched: the evaluation reads the
+            # last observed pose from it
+            shift[:, :54] = last[:, 51:54].repeat(1, 18)
         out = self.netG(self.L - shift[:, None]).reshape(B, self.gt.shape[1], -1)
-        position = last[:, None, :54] + torch.cumsum(out[..., :54], dim=1)
-        rotation = last[:, None, 54:] + out[..., 54:]
+        if velocity:
+            position = last[:, None, :54] + torch.cumsum(out[..., :54], dim=1)
+            rotation = last[:, None, 54:] + out[..., 54:]
+        else:
+            # relative input only: absolute positions, predicted relative to the last camera position
+            position = out[..., :54] + shift[:, None, :54]
+            rotation = out[..., 54:]
         self.E_global_orientation = torch.cat([position, rotation], dim=-1).reshape(B, -1)
 
     def split_output(self):
