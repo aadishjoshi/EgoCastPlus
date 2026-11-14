@@ -31,6 +31,9 @@ def define_Model(opt):
     if model == 'egocast_forecast':
         from models.model_egocast import ModelEgoCastForecast as M
 
+    if model == 'egocast_diffusion':  # stage 2: diffusion inpainting forecaster
+        from models.model_egocast import ModelEgoCastDiffusion as M
+
     if model == 'egocast_multiprocessing':  # two inputs: L, C
         from models.model_egocast import ModelEgoCastEval as M
 
@@ -76,13 +79,21 @@ def define_G(opt):
                    nhead = opt_net['nhead'],
                    device = device,
                    opt=opt)
+    elif net_type == 'EgoCast_diffusion':
+        from models.network_diffusion import EgoCastDiffusion as net
+        netG = net(input_dim=opt_net['input_dim'],
+                   num_layer=opt_net['num_layer'],
+                   embed_dim=opt_net['embed_dim'],
+                   nhead=opt_net['nhead'],
+                   opt=opt)
     else:
         raise NotImplementedError('netG [{:s}] is not found.'.format(net_type))
 
     # ----------------------------------------
     # initialize weights
     # ----------------------------------------
-    if opt['is_train']:
+    # the diffusion denoiser has its own (adaLN-Zero) initialization
+    if opt['is_train'] and net_type != 'EgoCast_diffusion':
         init_weights(netG,
                      init_type=opt_net['init_type'],
                      init_bn_type=opt_net['init_bn_type'],

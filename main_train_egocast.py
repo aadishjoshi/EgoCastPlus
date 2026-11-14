@@ -220,7 +220,7 @@ def main(json_path='options/train_egocast_imu.json'):
     # ----------------------------------------
     # forecasting: stage-1 predictions as input
     # ----------------------------------------
-    forecasting = opt['model'] == 'egocast_forecast'
+    forecasting = opt['model'] in ('egocast_forecast', 'egocast_diffusion')
     if forecasting and opt['stage1']:
         prepare_stage1(opt, logger_name)
 
@@ -426,7 +426,8 @@ def main(json_path='options/train_egocast_imu.json'):
                 metrics = evaluate_forecast(model, test_loader, test_opt['fps'], logger, tb_writer, epoch, current_step,
                                             save_path=save_path, save_stride=test_opt['save_stride'], meta={'iter': current_step})
                 wandb.log({'MPJPE':metrics['MPJPE']*100,'MPJVE':metrics['MPJVE']*100,'aria':metrics['aria']*100,
-                           'MPJPE_baseline':metrics['MPJPE_baseline']*100,'test_step':test_step})
+                           'MPJPE_baseline':metrics['MPJPE_baseline']*100,
+                           'best_of_{}_MPJPE'.format(metrics['num_samples']):metrics['best_of_K_MPJPE']*100,'test_step':test_step})
                 finish_test(metrics['MPJPE'])
 
             elif current_step % opt['train']['checkpoint_test'] == 0:

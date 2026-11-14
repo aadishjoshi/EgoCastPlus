@@ -1,4 +1,4 @@
-# EgoCast
+# EgoCastPlus
 
 **[Project page](https://bcv-uniandes.github.io/egocast-wp/) &bull;
 [arXiv](https://arxiv.org/abs/2412.02903)**
@@ -287,6 +287,97 @@ The overall `MPJPE` (used to pick `best_G.pth`) covers all windows. The saved fo
 - **Padding adds samples, not information.** Windows with few real past frames have less context, so look at the full and padded errors separately.
 - **Training still draws one random anchor per take per epoch**, so short takes are sampled as often as long ones.
 - `visualize_forecast.py` only receives full windows, because it slices complete windows out of the take.
+
+## NEW Addition: diffusion inpainting forecaster and best-of-5 MPJPE
+
+These changes are on branch `aj_extentions2`. The diffusion forecaster is a separate model (`"model": "egocast_diffusion"`). The existing forecaster, its configs and its checkpoints are unchanged. It uses the same dataset, padding options and current-frame predictions as the padded run above.
+
+### Why
+
+- The deterministic forecaster never beat the last-observed-pose baseline: its MPJPE was 16.4 cm vs 14.8 cm for the baseline. Its error curve over the horizon was nearly flat, which suggests it outputs roughly the same pose whatever the input.
+- The future is uncertain: from the same past, a person can do several things. A generative model can propose several plausible futures, and best-of-K MPJPE measures whether one of them is close to what actually happened.
+
+### How it works
+
+- **Inpainting.** The past window and the future form one sequence of `window_size + future_frames` frames (95), each with 58 numbers (17×3 joints + 7 camera pose). The past frames are known. The future frames are the gap, generated from Gaussian noise.
+- **Denoiser** (`models/network_diffusion.py`, `EgoCastDiffusion`). A transformer over the whole sequence. Its input per frame is `[values, observed flag]`: the clean values for past frames and the noisy sample for future frames. It predicts the clean sequence. The diffusion step enters through adaptive layer norm (DiT adaLN-Zero), and every block starts as the identity. Padded past frames get a learned pad token and are ignored by attention.
+- **Coordinates.** Positions (joints and camera position) are expressed relative to the camera position at the anchor (last observed frame), so the model predicts motion from where the person is now. Because of the zero-initialized output, an untrained model forecasts "stay at the anchor camera position".
+- **Training** (`ModelEgoCastDiffusion` in `models/model_egocast.py`). Each sample gets a random noise level from a cosine schedule with 1000 steps. The loss on the predicted clean future is the same as the deterministic forecaster's: L1 on skeletons, skeletons relative to the camera, and camera pose, ignoring unannotated joints and padded frames.
+- **Sampling.** DDIM with 50 steps, 5 forecasts per window, using the EMA weights (`E_decay`). The sampling noise is reset to the same seed at every evaluation, so checkpoints are compared on the same noise.
+
+### What changed
+
+| File | Change |
+|---|---|
+| `models/network_diffusion.py` (new) | Denoiser network (`EgoCastDiffusion`) and the cosine noise schedule. |
+| `models/model_egocast.py` | `ModelEgoCastDiffusion`: normalization, training step, DDIM sampling of K forecasts. Sets `predicted_samples` (B × K × future × 17 × 3) and `predicted_position`. |
+| `models/select_model.py` | Registers `model: egocast_diffusion` and `net_type: EgoCast_diffusion`. The denoiser skips the generic `init_weights`. |
+| `utils/utils_forecast.py` | Best-of-K MPJPE, overall, per future frame and for full / padded windows. |
+| `main_train_egocast.py` | Treats `egocast_diffusion` as forecasting (current-frame predictions, forecast evaluation) and logs best-of-K to wandb. |
+| `main_test_forecast.py` | Loads the EMA weights (`<iter>_E.pth`) next to the evaluated `<iter>_G.pth`. New `--test_stride` flag. |
+| `options/aj_experiments/train_egocast_diffusion.json` (new) | Example config, copied from the padded config. |
+
+### Training and test
+
+```bash
+# train (writes to results/results_EgoCast_15Frames_diffusion)
+python main_train_egocast.py -opt options/aj_experiments/train_egocast_diffusion.json
+
+# evaluate the best checkpoint on every val window
+python main_test_forecast.py -opt options/aj_experiments/train_egocast_diffusion.json --test_stride 1
+
+# or a specific checkpoint
+python main_test_forecast.py -opt options/aj_experiments/train_egocast_diffusion.json --test_stride 1 \
+    --checkpoint results/results_EgoCast_15Frames_diffusion/EgoExo/models/20000_G.pth
+```
+
+The config reads the cached current-frame predictions from `stage1.preds_dir`, so nothing has to be exported again.
+
+**Validation is slower than for the deterministic forecaster.** Every window needs 5 samples × 50 denoiser passes: about 2.5 s per batch of 64 on an L40S, or ~23 min for all 36,041 val windows. During training, the config therefore evaluates every 5th window (`test_stride: 5`, ~5 min). Run `main_test_forecast.py --test_stride 1` for the full val numbers.
+
+### New options
+
+**Network** (under `netG`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `net_type` | — | `"EgoCast_diffusion"` |
+| `num_layer`, `embed_dim`, `nhead` | — | Denoiser size (config: 6, 256, 8; 7.4M parameters) |
+| `input_dim` | — | Numbers per frame: 51 + camera-pose size (58 with `use_rot`) |
+| `dropout` | `0.1` | Dropout in attention and MLP |
+| `diffusion_steps` | `1000` | Noise levels for training (cosine schedule) |
+| `sampling_steps` | `50` | DDIM steps at test time; fewer is faster |
+| `ddim_eta` | `0` | `0`: deterministic DDIM given the initial noise; `1`: DDPM-like stochastic sampling |
+| `num_samples` | `5` | Forecasts per window (K in best-of-K) |
+| `data_scale` | `1.0` | Anchor-relative positions (meters) are divided by this before diffusion |
+| `eval_point` | `"mean"` | Forecast used for MPJPE, MPJVE, the camera error, `best_G.pth` and the saved forecasts: `"mean"` of the K samples, or the first `"sample"` |
+| `sample_seed` | `0` | Seed of the sampling noise, reset at every evaluation |
+
+**Training** (under `train`):
+
+| Key | Config | Meaning |
+|---|---|---|
+| `E_decay` | `0.999` | EMA of the denoiser weights, used for sampling and saved as `<iter>_E.pth` (`0` = off, sample with the raw weights) |
+
+### Best-of-5 MPJPE
+
+For each window, the error of each of the K samples is computed over all future frames and annotated joints, and the sample with the lowest error is kept. These per-window errors are then averaged the same way as MPJPE (per annotated joint).
+
+Reported in:
+- the log: `Best-of-5 MPJPE [cm]` with values per future frame, and `best-of-5 MPJPE` on the `full windows` / `padded windows` lines;
+- TensorBoard: `val/best_of_5_MPJPE_cm`;
+- wandb: `best_of_5_MPJPE`;
+- the metrics dict / forecasts JSON `meta.metrics`: `best_of_K_MPJPE`, `best_of_K_MPJPE_per_frame`, `best_of_K_MPJPE_full`, `best_of_K_MPJPE_padded`, `num_samples`.
+
+Models with one forecast (the deterministic forecaster) count as K = 1, so their best-of-5 equals MPJPE. This puts both models in the same table.
+
+### Things to know
+
+- **With `eval_point: "mean"`, MPJPE is the error of the average of the K samples, not of a single sample.** The average can score better than any individual sample, so best-of-5 is not guaranteed to be lower than MPJPE. Use `eval_point: "sample"` for the error of a single forecast.
+- **`best_G.pth` is picked on MPJPE**, not best-of-5.
+- **Numbers from training (`test_stride: 5`) are on a subset** of the val windows: a close estimate, but not identical to the full evaluation.
+- **The saved forecasts JSON holds one forecast per window** (the `eval_point` forecast), so `visualize_forecast.py` works unchanged. The individual samples are not saved.
+- **The camera-pose baseline numbers are unchanged:** the last-observed-pose baseline doesn't depend on the model.
 
 ## Citations
 

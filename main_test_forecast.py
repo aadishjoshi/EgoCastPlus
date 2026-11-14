@@ -5,6 +5,7 @@ Example:
     python main_test_forecast.py -opt options/aj_experiments/train_egocast_forecasting.json
     python main_test_forecast.py -opt options/aj_experiments/train_egocast_forecasting.json \\
         --checkpoint results/results_EgoCast_15Frames/EgoExo/models/20000_G.pth --save_stride 5
+    python main_test_forecast.py -opt options/aj_experiments/train_egocast_diffusion.json --test_stride 1
 """
 import os
 import argparse
@@ -27,6 +28,8 @@ def main():
                         help='forecasts json (default: <path.root>/<task>/videos/<split>_forecast_<checkpoint name>.json)')
     parser.add_argument('--save_stride', type=int, default=None,
                         help='save every save_stride-th window (default: datasets.test.save_stride, else 1)')
+    parser.add_argument('--test_stride', type=int, default=None,
+                        help='evaluate every test_stride-th window (default: datasets.test.test_stride)')
     args = parser.parse_args()
 
     opt = option.parse(args.opt, is_train=True)
@@ -35,8 +38,14 @@ def main():
         raise FileNotFoundError('checkpoint [{}] does not exist'.format(checkpoint))
     opt['path']['pretrained_netG'] = checkpoint
     opt['path']['pretrained'] = checkpoint
+    # EMA weights (E_decay > 0, e.g. the diffusion forecaster) are saved next to G as <iter>_E.pth
+    ema_checkpoint = checkpoint[:-len('_G.pth')] + '_E.pth' if checkpoint.endswith('_G.pth') else None
+    if opt['train'].get('E_decay') and ema_checkpoint and os.path.exists(ema_checkpoint):
+        opt['path']['pretrained_netE'] = ema_checkpoint
     opt = option.dict_to_nonedict(opt)
     test_opt = opt['datasets']['test']
+    if args.test_stride:
+        test_opt['test_stride'] = args.test_stride
     save_stride = args.save_stride or test_opt['save_stride'] or 1
     out = args.out or os.path.join(opt['path']['images'], '{}_forecast_{}.json'.format(
         test_opt['split'], os.path.splitext(os.path.basename(checkpoint))[0]))

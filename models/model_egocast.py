@@ -480,6 +480,151 @@ class ModelEgoCastForecast(ModelEgoCast):
         self.netG.train()
 
 
+class ModelEgoCastDiffusion(ModelEgoCastForecast):
+    """Forecasting (stage 2) as diffusion inpainting (models/network_diffusion.py).
+
+    The past window (stage-1 skeletons + aria poses) and the future (targets) form one sequence; the past
+    is observed, the future is denoised from Gaussian noise. Positions are expressed relative to the
+    anchor (last observed) camera position and divided by netG.data_scale.
+
+    Train: random diffusion step, the denoiser predicts the clean sequence x_0; the loss on the future
+    frames is the deterministic forecaster's loss (ModelEgoCastForecast.compute_loss) on that x_0.
+    Test:  netG.num_samples forecasts per window with DDIM (netG.sampling_steps steps, netG.ddim_eta);
+    predicted_samples holds all of them (B x K x future x 17 x 3, used for best-of-K MPJPE) and
+    predicted_position their mean (or the first sample with netG.eval_point = 'sample').
+
+    netG options: diffusion_steps (1000), sampling_steps (50), ddim_eta (0), num_samples (5),
+                  data_scale (1.0), eval_point ('mean' | 'sample'), sample_seed (0)
+    """
+
+    def __init__(self, opt):
+        super(ModelEgoCastDiffusion, self).__init__(opt)
+        opt_net = self.opt['netG']
+        self.T = opt_net['diffusion_steps'] or 1000
+        self.sampling_steps = min(opt_net['sampling_steps'] or 50, self.T)
+        self.ddim_eta = opt_net['ddim_eta'] or 0.0
+        self.num_samples = opt_net['num_samples'] or 5
+        self.data_scale = opt_net['data_scale'] or 1.0
+        self.eval_point = opt_net['eval_point'] or 'mean'
+        self.sample_seed = opt_net['sample_seed'] or 0
+        assert self.eval_point in ('mean', 'sample'), self.eval_point
+        from models.network_diffusion import cosine_beta_schedule
+        betas = cosine_beta_schedule(self.T)
+        self.alphas_cumprod = torch.cumprod(1 - betas, dim=0).to(self.device)
+        self.generator = None
+
+    # ----------------------------------------
+    # sequence <-> normalized diffusion space
+    # ----------------------------------------
+    def build_sequence(self):
+        """B x (window + future) x (51 + aria): past input frames, then future targets (padding included)."""
+        B, F = self.gt.shape[:2]
+        future = torch.cat([self.gt.reshape(B, F, -1), self.aria], dim=-1)
+        return torch.cat([self.L, future], dim=1)
+
+    def normalize(self, seq):
+        self.origin = self.L[:, -1, 51:54]                      # anchor camera position, B x 3
+        return self._shift(seq, -1) / self._scale(seq)
+
+    def denormalize(self, seq):
+        return self._shift(seq * self._scale(seq), 1)
+
+    def _scale(self, seq):
+        # positions (joints + camera position) are scaled, rotations are not
+        scale = torch.ones(seq.shape[-1], device=seq.device, dtype=seq.dtype)
+        scale[:54] = self.data_scale
+        return scale
+
+    def _shift(self, seq, sign):
+        B, S, D = seq.shape
+        offset = seq.new_zeros(B, D)
+        offset[:, :54] = self.origin.repeat(1, 18)
+        return seq + sign * offset[:, None]
+
+    def observed_mask(self, B):
+        W, F = self.L.shape[1], self.gt.shape[1]
+        observed = torch.zeros(B, W + F, device=self.device)
+        observed[:, :W] = 1
+        return observed
+
+    def bare(self, net):
+        return self.get_bare_model(net)
+
+    # ----------------------------------------
+    # training
+    # ----------------------------------------
+    def netG_forward(self):
+        x0 = self.normalize(self.build_sequence())
+        B = x0.shape[0]
+        observed = self.observed_mask(B)
+        t = torch.randint(0, self.T, (B,), device=self.device)
+        a = self.alphas_cumprod[t][:, None, None]
+        x_t = a.sqrt() * x0 + (1 - a).sqrt() * torch.randn_like(x0)
+        x_in = torch.where(observed[..., None].bool(), x0, x_t)
+        pred_x0 = self.netG(x_in, t, observed, self.past_mask)
+        W = self.L.shape[1]
+        self.E_global_orientation = self.denormalize(pred_x0)[:, W:].reshape(B, -1)
+
+    # ----------------------------------------
+    # sampling
+    # ----------------------------------------
+    def reset_sampler(self):
+        """Same noise for every evaluation, so evaluations of different checkpoints are comparable."""
+        self.generator = torch.Generator(device=self.device).manual_seed(self.sample_seed)
+
+    @torch.no_grad()
+    def sample(self, net, K):
+        """K DDIM samples per window: B x K x future x D in data space."""
+        x0_obs = self.normalize(self.build_sequence())
+        B, S, D = x0_obs.shape
+        W = self.L.shape[1]
+        # repeat every window K times (window-major) and its normalization origin with it
+        x0_obs = x0_obs.repeat_interleave(K, dim=0)
+        past_mask = self.past_mask.repeat_interleave(K, dim=0) if self.past_mask is not None else None
+        observed = self.observed_mask(B * K)
+        obs = observed[..., None].bool()
+        if self.generator is None:
+            self.reset_sampler()
+        x = torch.randn(x0_obs.shape, device=self.device, generator=self.generator)
+
+        steps = torch.linspace(self.T - 1, 0, self.sampling_steps, device=self.device).round().long()
+        for i, t in enumerate(steps):
+            x_in = torch.where(obs, x0_obs, x)
+            pred_x0 = net(x_in, t.expand(B * K), observed, past_mask)
+            if i == len(steps) - 1:
+                x = pred_x0
+                break
+            a_t = self.alphas_cumprod[t]
+            a_prev = self.alphas_cumprod[steps[i + 1]]
+            eps = (x - a_t.sqrt() * pred_x0) / (1 - a_t).sqrt()
+            sigma = self.ddim_eta * ((1 - a_prev) / (1 - a_t) * (1 - a_t / a_prev)).sqrt()
+            x = a_prev.sqrt() * pred_x0 + (1 - a_prev - sigma ** 2).clamp(min=0).sqrt() * eps
+            if self.ddim_eta > 0:
+                x = x + sigma * torch.randn(x.shape, device=self.device, generator=self.generator)
+
+        x = torch.where(obs, x0_obs, x)[:, W:]
+        # denormalize with the origin of each repeated window
+        origin = self.origin
+        self.origin = origin.repeat_interleave(K, dim=0)
+        x = self.denormalize(x)
+        self.origin = origin
+        return x.reshape(B, K, S - W, D)
+
+    def test(self):
+        net = self.netE if self.opt_train['E_decay'] > 0 else self.netG
+        net.eval()
+        samples = self.sample(net, self.num_samples)                  # B x K x future x D
+        B, K, F, _ = samples.shape
+        self.predicted_samples = samples[..., :51].reshape(B, K, F, 17, 3)
+        self.predicted_aria_samples = samples[..., 51:]
+        point = samples.mean(dim=1) if self.eval_point == 'mean' else samples[:, 0]
+        self.E_global_orientation = point.reshape(B, -1)
+        self.predicted_position, self.predicted_aria = self.split_output()
+        self.gt_position = self.gt
+        if net is self.netG:
+            net.train()
+
+
 class ModelEgoCastEval(ModelBase):
     """Train with pixel loss"""
     def __init__(self, opt):

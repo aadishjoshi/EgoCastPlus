@@ -22,11 +22,18 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
     With save_path, the forecasts of every window whose anchor (last observed frame index) is a
     multiple of save_stride are written there with write_forecasts, for visualize_forecast.py
     (full windows only: the visualizer slices complete windows out of the take).
+    Best-of-K MPJPE: for models that draw several forecasts per window (model.predicted_samples,
+    B x K x future x 17 x 3, e.g. the diffusion forecaster), the sample with the lowest MPJPE over the
+    window (all future frames, annotated joints) is picked per window and averaged like MPJPE. Models with
+    one forecast count as K = 1, so best-of-K equals MPJPE.
     Returns the metrics (in meters)."""
+    if hasattr(model, 'reset_sampler'):
+        model.reset_sampler()
     err_sum, base_sum, count = 0, 0, 0
+    best_sum, num_samples = 0, 1
     vel_sum, vel_count = 0, 0
     aria_sum, aria_count = 0, 0
-    split_err = {'full': [0, 0, 0], 'padded': [0, 0, 0]}  # error, baseline error, joint count
+    split_err = {'full': [0, 0, 0, 0], 'padded': [0, 0, 0, 0]}  # error, baseline error, joint count, best-of-K error
     split_windows = {'full': 0, 'padded': 0}
     task_err, task_count = {}, {}
     forecasts = {}
@@ -42,6 +49,16 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
         err_sum = err_sum + err.sum(axis=(0, 2))
         base_sum = base_sum + base.sum(axis=(0, 2))
         count = count + model.visible.sum(axis=(0, 2))
+        # best-of-K: B x K x future x 17 errors, the sample with the smallest summed error of each window
+        # (same annotated joints for every sample, so smallest sum = smallest MPJPE)
+        samples = getattr(model, 'predicted_samples', None)
+        if samples is None:
+            samples = predicted_position[:, None]
+        num_samples = samples.shape[1]
+        sample_err = model.visible[:, None]*torch.sqrt(torch.sum(torch.square(gt_position[:, None]-samples), axis=-1))
+        best_idx = sample_err.sum(axis=(2, 3)).argmin(dim=1)
+        best = sample_err[torch.arange(sample_err.shape[0], device=sample_err.device), best_idx]
+        best_sum = best_sum + best.sum(axis=(0, 2))
         # velocities between consecutive future frames, for joints annotated in both
         vel_visible = model.visible[:, 1:]*model.visible[:, :-1]
         vel_err = torch.sqrt(torch.sum(torch.square(torch.diff(gt_position, dim=1)-torch.diff(predicted_position, dim=1)), axis=-1))*fps
@@ -55,6 +72,7 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
             split_err[name][0] += err[sel].sum().item()
             split_err[name][1] += base[sel].sum().item()
             split_err[name][2] += model.visible[sel].sum().item()
+            split_err[name][3] += best[sel].sum().item()
             split_windows[name] += int(sel.sum())
         for task, e, c in zip(test_data['task_name'], err.sum(axis=(1, 2)).tolist(), model.visible.sum(axis=(1, 2)).tolist()):
             task_err[task] = task_err.get(task, 0) + e
@@ -74,13 +92,17 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
         'MPJPE_baseline': (base_sum.sum()/count.sum()).item(),
         'MPJPE_per_frame': per_frame.tolist(),
         'MPJPE_baseline_per_frame': (base_sum/count.clamp(min=1)).cpu().tolist(),
+        'num_samples': num_samples,
+        'best_of_K_MPJPE': (best_sum.sum()/count.sum()).item(),
+        'best_of_K_MPJPE_per_frame': (best_sum/count.clamp(min=1)).cpu().tolist(),
         'MPJPE_per_task': {task: task_err[task]/task_count[task] for task in sorted(task_err) if task_count[task] > 0},
         'windows_full': split_windows['full'],
         'windows_padded': split_windows['padded'],
     }
-    for name, (e, b, c) in split_err.items():
+    for name, (e, b, c, k) in split_err.items():
         metrics['MPJPE_' + name] = e/c if c > 0 else None
         metrics['MPJPE_baseline_' + name] = b/c if c > 0 else None
+        metrics['best_of_K_MPJPE_' + name] = k/c if c > 0 else None
 
     for task, e in metrics['MPJPE_per_task'].items():
         logger.info('<epoch:{:3d}, iter:{:8,d}, Task: {}, MPJPE[cm]: {:<.5f}'.format(epoch, current_step, task, e*100))
@@ -90,13 +112,17 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
         epoch, current_step, ' '.join('t+{}:{:.2f}'.format(k+1, e*100) for k, e in enumerate(metrics['MPJPE_per_frame']))))
     logger.info('<epoch:{:3d}, iter:{:8,d}, Average positional error [cm]: {:<.5f}, Average velocity error [cm/s]: {:<.5f}, Average aria position error [cm]: {:<.5f}, Positional error baseline (last input pose) [cm]: {:<.5f}\n'.format(
         epoch, current_step, metrics['MPJPE']*100, metrics['MPJVE']*100, metrics['aria']*100, metrics['MPJPE_baseline']*100))
+    logger.info('<epoch:{:3d}, iter:{:8,d}, Best-of-{:d} MPJPE [cm]: {:<.5f}, per future frame: {}'.format(
+        epoch, current_step, num_samples, metrics['best_of_K_MPJPE']*100,
+        ' '.join('t+{}:{:.2f}'.format(k+1, e*100) for k, e in enumerate(metrics['best_of_K_MPJPE_per_frame']))))
     for name in ('full', 'padded'):
         if metrics['MPJPE_' + name] is not None:
-            logger.info('<epoch:{:3d}, iter:{:8,d}, {} windows: {:,d}, MPJPE[cm]: {:<.5f}, baseline MPJPE[cm]: {:<.5f}'.format(
+            logger.info('<epoch:{:3d}, iter:{:8,d}, {} windows: {:,d}, MPJPE[cm]: {:<.5f}, best-of-{:d} MPJPE[cm]: {:<.5f}, baseline MPJPE[cm]: {:<.5f}'.format(
                 epoch, current_step, name, metrics['windows_' + name], metrics['MPJPE_' + name]*100,
-                metrics['MPJPE_baseline_' + name]*100))
+                num_samples, metrics['best_of_K_MPJPE_' + name]*100, metrics['MPJPE_baseline_' + name]*100))
     if tb_writer is not None:
         tb_writer.add_scalar('val/MPJPE_cm', metrics['MPJPE']*100, current_step)
+        tb_writer.add_scalar('val/best_of_{}_MPJPE_cm'.format(num_samples), metrics['best_of_K_MPJPE']*100, current_step)
         for name in ('full', 'padded'):
             if metrics['MPJPE_' + name] is not None:
                 tb_writer.add_scalar('val/MPJPE_{}_cm'.format(name), metrics['MPJPE_' + name]*100, current_step)
