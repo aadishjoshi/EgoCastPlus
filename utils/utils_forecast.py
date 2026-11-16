@@ -24,6 +24,7 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
     vel_sum, vel_count = 0, 0
     aria_sum, aria_count = 0, 0
     task_err, task_count = {}, {}
+    task_vel_err, task_vel_count = {}, {}
     forecasts = {}
     for test_data in tqdm(test_loader):
         model.feed_data(test_data, test=True)
@@ -48,6 +49,9 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
         for task, e, c in zip(test_data['task_name'], err.sum(axis=(1, 2)).tolist(), model.visible.sum(axis=(1, 2)).tolist()):
             task_err[task] = task_err.get(task, 0) + e
             task_count[task] = task_count.get(task, 0) + c
+        for task, e, c in zip(test_data['task_name'], (vel_visible*vel_err).sum(axis=(1, 2)).tolist(), vel_visible.sum(axis=(1, 2)).tolist()):
+            task_vel_err[task] = task_vel_err.get(task, 0) + e
+            task_vel_count[task] = task_vel_count.get(task, 0) + c
         if save_path:
             for i, (take_uid, anchor) in enumerate(zip(test_data['take_uid'], test_data['anchor'].tolist())):
                 if anchor % save_stride == 0:
@@ -64,12 +68,15 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
         'MPJPE_per_frame': per_frame.tolist(),
         'MPJPE_baseline_per_frame': (base_sum/count.clamp(min=1)).cpu().tolist(),
         'MPJPE_per_task': {task: task_err[task]/task_count[task] for task in sorted(task_err) if task_count[task] > 0},
+        'MPJVE_per_task': {task: task_vel_err[task]/task_vel_count[task] for task in sorted(task_vel_err) if task_vel_count[task] > 0},
     }
 
     for task, e in metrics['MPJPE_per_task'].items():
         logger.info('<epoch:{:3d}, iter:{:8,d}, Task: {}, MPJPE[cm]: {:<.5f}'.format(epoch, current_step, task, e*100))
         if tb_writer is not None:
             tb_writer.add_scalar('val_task_MPJPE_cm/' + task, e*100, current_step)
+    logger.info('<epoch:{:3d}, iter:{:8,d}, MPJVE per task [cm/s]: {}'.format(
+        epoch, current_step, ' '.join('{}:{:.2f}'.format(task, e*100) for task, e in metrics['MPJVE_per_task'].items())))
     logger.info('<epoch:{:3d}, iter:{:8,d}, MPJPE per future frame [cm]: {}'.format(
         epoch, current_step, ' '.join('t+{}:{:.2f}'.format(k+1, e*100) for k, e in enumerate(metrics['MPJPE_per_frame']))))
     logger.info('<epoch:{:3d}, iter:{:8,d}, Average positional error [cm]: {:<.5f}, Average velocity error [cm/s]: {:<.5f}, Average aria position error [cm]: {:<.5f}, Positional error baseline (last input pose) [cm]: {:<.5f}\n'.format(
