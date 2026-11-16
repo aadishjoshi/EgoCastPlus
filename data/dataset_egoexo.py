@@ -19,6 +19,7 @@ import matplotlib.pyplot as plt
 import joblib
 #from mpi4py import MPI
 from scipy.spatial.transform import Rotation as R
+from utils.utils_gt_clean import gt_clean_config, clean_annotation, summarize_stats
 
 # seeding is done in the training script from opt['train']['manual_seed']
 
@@ -72,6 +73,9 @@ class Dataset_EgoExo_images(Dataset):
         self.use_rot = opt["use_rot"]
         self.coord = opt["coord"]
         self.slice_window =  slice_window
+        # optional cleaning of the GT annotations (utils/utils_gt_clean.py), before any coordinate change
+        self.gt_clean = gt_clean_config(opt.get('gt_clean'))
+        self.gt_clean_stats = []
         # load sequences paths
         
         self.image_folder = self.root+'/'+ image_folder
@@ -149,8 +153,11 @@ class Dataset_EgoExo_images(Dataset):
         new_pose = {}
         for pose in self.poses:
             #if(len(self.poses[pose]))>self.slice_window+2:
-            new_pose[pose] = self.poses[pose]
+            if self.poses[pose]:  # empty: dropped by gt_clean
+                new_pose[pose] = self.poses[pose]
         self.poses = new_pose
+        if self.gt_clean:
+            print('[{}] {}'.format(self.split, summarize_stats(self.gt_clean_stats)))
 
         #Keep only frames with an extracted image; drop takes whose folders are empty or too short.
         if opt['video_model']:
@@ -188,6 +195,11 @@ class Dataset_EgoExo_images(Dataset):
         print('No camera list: {}'.format(no_cam_list))
 
     def translate_poses(self, anno, cams, coord,use_rot=False):
+        if self.gt_clean:  # raw annotations are in world coordinates here; a dropped take comes back empty
+            anno, stats = clean_annotation(anno, self.gt_clean)
+            self.gt_clean_stats.append(stats)
+            if anno is None:
+                return {}, {}
         trajectory = {}
         to_remove = []
         for key in cams.keys():
@@ -465,6 +477,9 @@ class Dataset_EgoExo_images_multi(Dataset):
         self.use_rot = opt["use_rot"]
         self.coord = opt["coord"]
         self.slice_window =  slice_window
+        # optional cleaning of the GT annotations (utils/utils_gt_clean.py), before any coordinate change
+        self.gt_clean = gt_clean_config(opt.get('gt_clean'))
+        self.gt_clean_stats = []
         # load sequences paths
         
         self.image_folder = self.root+'/'+image_folder
@@ -548,8 +563,11 @@ class Dataset_EgoExo_images_multi(Dataset):
         new_pose = {}
         for pose in self.poses:
             #if(len(self.poses[pose]))>self.slice_window+2:
-            new_pose[pose] = self.poses[pose]
+            if self.poses[pose]:  # empty: dropped by gt_clean
+                new_pose[pose] = self.poses[pose]
         self.poses = new_pose
+        if self.gt_clean:
+            print('[{}] {}'.format(self.split, summarize_stats(self.gt_clean_stats)))
         self.joint_idxs = [i for i in range(17)] # 17 keypoints in total
         #self.joint_names = ['left-wrist', 'left-eye', 'nose', 'right-elbow', 'left-ear', 'left-shoulder', 'right-hip', 'right-ear', 'left-knee', 'left-hip', 'right-wrist', 'right-ankle', 'right-eye', 'left-elbow', 'left-ankle', 'right-shoulder', 'right-knee']
         self.joint_names = ['nose','left-eye','right-eye','left-ear','right-ear','left-shoulder','right-shoulder','left-elbow','right-elbow','left-wrist','right-wrist','left-hip','right-hip','left-knee','right-knee','left-ankle','right-ankle']
@@ -569,6 +587,11 @@ class Dataset_EgoExo_images_multi(Dataset):
         print('No camera list: {}'.format(no_cam_list))
 
     def translate_poses(self, anno, cams, coord,use_rot=False):
+        if self.gt_clean:  # raw annotations are in world coordinates here; a dropped take comes back empty
+            anno, stats = clean_annotation(anno, self.gt_clean)
+            self.gt_clean_stats.append(stats)
+            if anno is None:
+                return {}, {}
         trajectory = {}
         to_remove = []
         for key in cams.keys():

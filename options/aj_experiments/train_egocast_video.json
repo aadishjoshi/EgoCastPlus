@@ -31,6 +31,7 @@
       , "video_model":true
       , "use_aria":true
       ,"use_pseudo":false
+      ,"gt_clean":true                  // clean noisy GT (utils/utils_gt_clean.py): outlier masking + two-sided smoothing; test stays raw
       ,"use_rot":false
       ,"coord": null //"aria" for frame normalization, "global" for global coordinates
     }
