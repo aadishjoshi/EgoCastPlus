@@ -19,8 +19,8 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
     Padded future frames are excluded (visible / future_mask); MPJPE is also reported separately for full
     windows (every past and future frame real, the original evaluation set) and padded windows.
 
-    With save_path, the forecasts of every window whose anchor (last observed frame index) is a
-    multiple of save_stride are written there with write_forecasts, for visualize_forecast.py
+    With save_path, the forecasts of full windows spaced at least save_stride frames apart (by anchor, the
+    last observed frame index) within each take are written there with write_forecasts, for visualize_forecast.py
     (full windows only: the visualizer slices complete windows out of the take).
     Best-of-K MPJPE: for models that draw several forecasts per window (model.predicted_samples,
     B x K x future x 17 x 3, e.g. the diffusion forecaster), the sample with the lowest MPJPE over the
@@ -79,8 +79,12 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
             task_count[task] = task_count.get(task, 0) + c
         if save_path:
             for i, (take_uid, anchor) in enumerate(zip(test_data['take_uid'], test_data['anchor'].tolist())):
-                if anchor % save_stride == 0 and full[i]:
-                    forecasts.setdefault(take_uid, {})[anchor] = {
+                # spacing relative to the last saved window of the take, not anchor % save_stride: the
+                # evaluated anchors start at min_past-1 and step by test_stride, so they can all miss
+                # multiples of save_stride (e.g. min_past 10, test_stride 5 -> 9, 14, 19, ...)
+                take_forecasts = forecasts.setdefault(take_uid, {})
+                if full[i] and (not take_forecasts or anchor >= max(take_forecasts) + save_stride):
+                    take_forecasts[anchor] = {
                         'pred': predicted_position[i].cpu().numpy(),
                         'aria': model.predicted_aria[i].cpu().numpy()}
 
@@ -135,6 +139,7 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
         tb_writer.flush()
 
     if save_path:
+        forecasts = {take_uid: f for take_uid, f in forecasts.items() if f}
         write_forecasts(save_path, test_loader.dataset, forecasts, dict(meta or {}, fps=fps, save_stride=save_stride, metrics=metrics))
         logger.info('Saved the forecasts of {:,d} windows to [{:s}]'.format(sum(len(f) for f in forecasts.values()), save_path))
     return metrics

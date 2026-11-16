@@ -489,6 +489,92 @@ excluded (`visible = 0`).
 
 ---
 
+## 12. Noisy ground truth in the manual annotations (diffusion run, `val_forecast_best_G.json`)
+
+While visualizing the diffusion forecaster (`results/results_EgoCast_15Frames_diffusion`), some takes showed
+ground-truth skeletons that are anatomically impossible. They are **real annotations, not placeholders**, and
+they come from the Ego-Exo4D labels themselves, not from our pipeline.
+
+![uniandes_dance_002_10, window ending at frame 616](results/results_EgoCast_15Frames_diffusion/EgoExo/forecast_visualizations/val_forecast_best_G/uniandes_dance_002_10/00004_frame616.png)
+
+*`uniandes_dance_002_10`, observed frames 379–616, 3D view at t+1.5 s. Gray = ground truth, blue = forecast,
+orange = observed past (stage-1 input). The gray skeleton has limbs over a metre long, while the orange stage-1
+poses stay plausible. The MPJPE curve jumps to ~90 cm at t+0.8 s for both forecast and baseline: that spike is
+a bad label, not a model failure. (The image lives under `results/`, which is untracked; re-render with
+`visualize_forecast.py` if it's missing.)*
+
+### How we got there
+1. **Empty forecast JSON.** `visualize_forecast.py` crashed (`need at least one array to concatenate`) because
+   `val_forecast.json` had `takes: {}`. Cause: `evaluate_forecast` saved a window only if
+   `anchor % save_stride == 0`, but with `min_past: 10`, `test_stride: 5` the val anchors are 9, 14, 19, …
+   (all ≡ 4 mod 5), so none matched `save_stride: 10`. Fixed: save a full window when it is ≥ `save_stride`
+   frames after the take's last saved one. Visualizer now exits with a clear message on an empty JSON.
+2. **Still GIFs.** A take GIF has one frame per saved window; 132 of 168 val takes are ~95–100 frames (window 80 +
+   future 15) and hold a single window. Auto take selection now skips single-window takes (`diverse` picks the
+   longest take per activity).
+3. **"Swirl" instead of a past skeleton.** The 3D view drew the nose path over all 80 observed frames (8 s) plus
+   a near-transparent last pose. The input data was fine (17/17 joints, bone-length std 0.5–3.5 cm). Now draws
+   the last observed pose solid, 4 earlier poses as ghosts (`PAST_GHOSTS`), head path over 20 frames
+   (`PAST_TRAIL`).
+4. **Strange ground truth.** With the past fixed, the gray skeleton in dance takes was clearly broken. Checks:
+   - **Not a placeholder:** all joints `visible = 1`, no zeros, no `[-1,-1,-1]` fill, no duplicated frames.
+   - **Not a loading bug:** bone lengths in the raw file
+     `annotations/ego_pose/val/body/annotation/<uid>.json` match the processed GT exactly; the `aria`
+     transform is one rigid transform and cannot change bone lengths; `use_pseudo: false` → manual labels.
+   - **Labels jump frame to frame:** e.g. eye–ear bones 5 cm → 50 cm between consecutive frames; at frame 601
+     nose–right-eye = **3.17 m**, a shoulder–hip bone = 1.19 m.
+
+### Where the noise is (val, 168 takes)
+Metric: fraction of a take's frames where any bone is > 15 cm off that take's median length.
+
+| takes | bad-frame fraction |
+|---|---|
+| median val take | 2% |
+| 90th percentile | 10% |
+| `uniandes_basketball_004_*`, `cmu_soccer16_2` | 28–45% |
+| `uniandes_dance_002_2` / `_10` / `_11` | 81% / 94% / 98% |
+
+`num_views_for_3d` (views used to triangulate each joint) only weakly predicts outliers: in
+`uniandes_dance_002_10`, joints with 2 views are outliers 10% of the time vs 2% with 5 views, but most bad
+joints still come from ≥ 3 views → not usable as a filter on its own.
+
+### GT vs input — different sources
+| visualization | source | field |
+|---|---|---|
+| ground truth (gray) | manual Ego-Exo4D `annotation3D`, triangulated from exo cameras | `take['gt']` |
+| observed past (orange) | stage-1 predictions (`stage1_preds`, `pred_input: true`) | `take['skel_in']` |
+
+Stage 1 was trained on the same annotation folder (train split), so the label noise likely affects both stages.
+
+### Discussion: ETS smoothing vs alternatives
+Goal chosen: **a cleaner training signal, with a two-sided smoother.** Nothing implemented yet.
+
+Why plain ETS (exponential smoothing) is a weak fit:
+- The noise is **gross outliers** (metre-scale spikes, likely L/R swaps), not Gaussian jitter. A linear smoother
+  spreads a spike over neighbouring frames instead of removing it.
+- **Causal** smoothing lags: future targets drift toward the past, making both forecaster and hold-pose
+  baseline look better than they are and damping real fast motion (dance at 10 fps).
+- Takes like `uniandes_dance_002_10` (94% bad frames) have no clean signal to recover.
+- Per-coordinate smoothing ignores the kinematic tree (bone lengths still stretch).
+- Smoothing the **eval** GT breaks comparability with EgoCast / Ego-Exo4D numbers.
+
+Proposed pipeline (detect first, then smooth):
+1. **Detect** per joint: attached-bone length far from the take's median, and/or implausible speed
+   (e.g. > 5 m/s); a Hampel filter (rolling median) is the robust counterpart to ETS.
+2. **Mask** flagged joints (`visible = 0`): loss and MPJPE already ignore them.
+3. **Fill** short gaps by interpolation, then a **two-sided** smoother (Savitzky–Golay, or a Kalman/RTS
+   smoother with a robust error model). Two-sided is fine for targets: processed offline, no leakage.
+4. **Smooth within segments only** (respect `max_gap` breaks).
+5. **Drop** takes that are mostly bad (`uniandes_dance_002_*`).
+6. Most principled: fix per-take bone lengths to their median and fit the skeleton (IK / SMPL fitting).
+7. Keep eval on raw labels, or report raw and cleaned MPJPE side by side.
+
+Side idea: **Holt's linear-trend ETS per joint as a forecasting baseline** — stronger than hold-last-pose
+(which ignores velocity). Diffusion `best_G` currently beats hold-last-pose by ~7 cm (20.6 vs 27.4 cm on the
+saved windows); beating Holt would be more convincing.
+
+---
+
 ## Open follow-ups
 - [ ] Compare forecaster MPJPE vs `MPJPE_baseline` in `logs/run_forecasting_20261102_1e5.log`.
 - [ ] Replace flatten + `AdaptiveAvgPool1d` in `network_future.py` with last-token / temporal mean / CLS token.
@@ -504,3 +590,8 @@ excluded (`visible = 0`).
 - [ ] Try a smaller `window_size` (35 val takes dropped at 80 + 15; median take gives only ~5 windows).
 - [ ] Re-evaluate `best_G.pth` to get the baseline MPJPE per horizon (not in the log).
 - [ ] Predict the residual from the last input pose instead of the absolute pose.
+- [ ] Train-split GT noise report (bad-frame fraction per take, per joint) before choosing smoother settings.
+- [ ] GT cleaning for training targets: outlier detection → mask → interpolate → two-sided smoother, per segment.
+- [ ] Drop / flag mostly-bad takes (`uniandes_dance_002_*`, check `uniandes_basketball_004_*`, `cmu_soccer16_2`).
+- [ ] Report MPJPE on raw vs cleaned GT side by side.
+- [ ] Add Holt (linear-trend ETS) per-joint baseline next to hold-last-pose in `evaluate_forecast`.

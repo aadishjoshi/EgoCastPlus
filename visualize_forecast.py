@@ -35,6 +35,8 @@ from tqdm import tqdm
 from visualize_results import (COLORS, JOINT_NAMES, NOSE, to_array, to_display, mpjpe, nanmean, draw_skeleton,
                                draw_shadow, draw_floor, take_bounds, style_axes, save_gif)
 
+PAST_GHOSTS = 4   # earlier observed poses drawn as ghosts in the 3D view
+PAST_TRAIL = 20   # observed frames in the head path of the 3D view
 LABELS = {'pred': 'Forecast', 'gt': 'Ground truth', 'baseline': 'Last observed pose (baseline)'}
 
 
@@ -86,9 +88,15 @@ def draw_window_3d(ax, take, i, k, bounds, azim):
     future_gt = take['gt'][a + 1:a + 1 + F]
     pred = take['pred'][i]
     draw_floor(ax, center, half, floor_z)
-    # observed past: head path and the last observed pose (= the baseline)
-    draw_path(ax, past[:, NOSE], COLORS['baseline'], lw=1.5, alpha=0.5)
-    draw_skeleton(ax, past[-1], COLORS['baseline'], lw=1.5, alpha=0.4, ms=8, zorder=2)
+    # observed past: full-skeleton ghosts fading in towards the anchor, the head path of the last
+    # PAST_TRAIL frames (the whole window would wrap into a swirl) and the last observed pose (= the baseline)
+    trail = past[-min(len(past), PAST_TRAIL):]
+    ghosts = np.linspace(0, len(past) - 1, PAST_GHOSTS + 1).round().astype(int)[:-1]
+    for n, g in enumerate(ghosts):
+        draw_skeleton(ax, past[g], COLORS['baseline'], lw=1.0, alpha=0.12 + 0.25 * n / max(1, len(ghosts) - 1),
+                      ms=0, zorder=2)
+    draw_path(ax, trail[:, NOSE], COLORS['baseline'], lw=1.2, alpha=0.5, ls=(0, (1, 1.5)))
+    draw_skeleton(ax, past[-1], COLORS['baseline'], lw=2.0, alpha=0.85, ms=10, zorder=2)
     # head paths over the horizon
     draw_path(ax, np.concatenate([past[-1:, NOSE], future_gt[:k, NOSE]]), COLORS['gt'], alpha=0.8)
     draw_path(ax, np.concatenate([past[-1:, NOSE], pred[:k, NOSE]]), COLORS['pred'], alpha=0.8)
@@ -114,7 +122,9 @@ def draw_window_3d(ax, take, i, k, bounds, azim):
 def legend_handles():
     return [Line2D([], [], color=COLORS['gt'], lw=2.2, marker='o', label=LABELS['gt']),
             Line2D([], [], color=COLORS['pred'], lw=2.2, marker='o', label=LABELS['pred']),
-            Line2D([], [], color=COLORS['baseline'], lw=1.5, alpha=0.6, label='Observed past (last pose = baseline)'),
+            Line2D([], [], color=COLORS['baseline'], lw=2.0, alpha=0.85, marker='o', label='Last observed pose (baseline)'),
+            Line2D([], [], color=COLORS['baseline'], lw=1.0, alpha=0.3, label='Earlier observed poses'),
+            Line2D([], [], color=COLORS['baseline'], lw=1.2, alpha=0.5, ls=(0, (1, 1.5)), label='Observed head path'),
             Line2D([], [], color=COLORS['tether'], lw=0.8, ls=(0, (2, 2)), label='Joint error')]
 
 
@@ -354,7 +364,7 @@ def filmstrip(take, i, path, fps, dpi, title):
         ax = fig.add_subplot(1, len(ks), c + 1, projection='3d', facecolor=COLORS['surface'])
         draw_window_3d(ax, take, i, k, bounds, -60)
         ax.set_title(f't+{k / fps:.1f} s  ·  {take["err"][i, k - 1] * 100:.0f} cm', fontsize=10, color=COLORS['text'])
-    fig.legend(handles=legend_handles(), loc='upper right', ncol=4, frameon=False, fontsize=9, labelcolor=COLORS['text'])
+    fig.legend(handles=legend_handles(), loc='upper right', ncol=3, frameon=False, fontsize=9, labelcolor=COLORS['text'])
     a = take['anchors'][i]
     fig.suptitle(f"{title}: {take['name']}, last observed frame {take['frames'][a]}  ·  "
                  f"window MPJPE {nanmean(take['err'][i]) * 100:.1f} cm", x=0.01, y=0.99, ha='left', fontsize=12,
@@ -450,6 +460,11 @@ def select_takes(takes, args):
         return [t for t in takes if t['uid'] in args.takes or any(w in t['name'].lower() for w in wanted)]
     if args.num_takes <= 0:
         return takes
+    # a take's GIF has one frame per saved window: short takes (window + future frames long) have a single
+    # window and render as a still, so pick among the takes with several windows when there are any
+    multi = [t for t in takes if len(t['anchors']) > 1]
+    if multi:
+        takes = multi
     if args.select in ('best', 'worst'):
         ranked = sorted(takes, key=lambda t: np.nan_to_num(nanmean(t['err']), nan=np.inf))
         return (ranked if args.select == 'best' else ranked[::-1])[:args.num_takes]
@@ -460,6 +475,8 @@ def select_takes(takes, args):
         by_act = {}
         for t in takes:
             by_act.setdefault(t['task'], []).append(t)
+        for group in by_act.values():  # longest takes (most windows) first
+            group.sort(key=lambda t: -len(t['anchors']))
         picked, i = [], 0
         while len(picked) < min(args.num_takes, len(takes)):
             for group in by_act.values():
@@ -504,6 +521,10 @@ def main():
                                            'forecast_visualizations', os.path.splitext(os.path.basename(args.forecast_json))[0])
     takes = [load_take(uid, take, meta) for uid, take in tqdm(data['takes'].items(), desc='parsing takes')]
     del data
+    if not takes:
+        raise SystemExit(f'{args.forecast_json} holds no saved forecasts (takes is empty; '
+                         f"save_stride={meta.get('save_stride')}, windows_full={meta.get('metrics', {}).get('windows_full')}). "
+                         'Re-export it with main_test_forecast.py.')
 
     metrics, curve = summarize(takes, meta, os.path.join(out_dir, 'summary'), fps, args.num_windows, args.dpi)
     print(f"MPJPE {metrics['mpjpe_m'] * 100:.2f} cm | baseline {metrics['baseline_mpjpe_m'] * 100:.2f} cm | "
@@ -524,7 +545,8 @@ def main():
         for name, paths in tqdm(pool.imap_unordered(render, chosen), total=len(chosen), desc='rendering takes'):
             if not args.no_gif:
                 save_gif(paths, os.path.join(out_dir, name, f'{name}.gif'), args.gif_fps)
-            print(f'  {name}: {len(paths)} windows -> {os.path.join(out_dir, name)}')
+            print(f'  {name}: {len(paths)} windows -> {os.path.join(out_dir, name)}'
+                  + ('  (one window: the take GIF is a still, see clips/ for playback)' if len(paths) == 1 else ''))
 
 
 if __name__ == '__main__':
