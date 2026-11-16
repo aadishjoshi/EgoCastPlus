@@ -16,13 +16,18 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
     """MPJPE of the forecasting model over every val window, per future frame and per task,
     MPJVE over consecutive future frames and the error of the forecast camera position.
     The baseline holds the last observed (input) skeleton for every future frame.
+    Padded future frames are excluded (visible / future_mask); MPJPE is also reported separately for full
+    windows (every past and future frame real, the original evaluation set) and padded windows.
 
     With save_path, the forecasts of every window whose anchor (last observed frame index) is a
-    multiple of save_stride are written there with write_forecasts, for visualize_forecast.py.
+    multiple of save_stride are written there with write_forecasts, for visualize_forecast.py
+    (full windows only: the visualizer slices complete windows out of the take).
     Returns the metrics (in meters)."""
     err_sum, base_sum, count = 0, 0, 0
     vel_sum, vel_count = 0, 0
     aria_sum, aria_count = 0, 0
+    split_err = {'full': [0, 0, 0], 'padded': [0, 0, 0]}  # error, baseline error, joint count
+    split_windows = {'full': 0, 'padded': 0}
     task_err, task_count = {}, {}
     forecasts = {}
     for test_data in tqdm(test_loader):
@@ -43,14 +48,20 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
         vel_sum = vel_sum + (vel_visible*vel_err).sum()
         vel_count = vel_count + vel_visible.sum()
         aria_err = torch.sqrt(torch.sum(torch.square(model.aria[..., :3]-model.predicted_aria[..., :3]), axis=-1))
-        aria_sum = aria_sum + aria_err.sum()
-        aria_count = aria_count + aria_err.numel()
+        aria_sum = aria_sum + (model.future_mask*aria_err).sum()
+        aria_count = aria_count + model.future_mask.sum()
+        full = model.full.to(err.device).bool()
+        for name, sel in (('full', full), ('padded', ~full)):
+            split_err[name][0] += err[sel].sum().item()
+            split_err[name][1] += base[sel].sum().item()
+            split_err[name][2] += model.visible[sel].sum().item()
+            split_windows[name] += int(sel.sum())
         for task, e, c in zip(test_data['task_name'], err.sum(axis=(1, 2)).tolist(), model.visible.sum(axis=(1, 2)).tolist()):
             task_err[task] = task_err.get(task, 0) + e
             task_count[task] = task_count.get(task, 0) + c
         if save_path:
             for i, (take_uid, anchor) in enumerate(zip(test_data['take_uid'], test_data['anchor'].tolist())):
-                if anchor % save_stride == 0:
+                if anchor % save_stride == 0 and full[i]:
                     forecasts.setdefault(take_uid, {})[anchor] = {
                         'pred': predicted_position[i].cpu().numpy(),
                         'aria': model.predicted_aria[i].cpu().numpy()}
@@ -59,12 +70,17 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
     metrics = {
         'MPJPE': (err_sum.sum()/count.sum()).item(),
         'MPJVE': (vel_sum/vel_count).item(),
-        'aria': aria_sum.item()/aria_count,
+        'aria': (aria_sum/aria_count).item(),
         'MPJPE_baseline': (base_sum.sum()/count.sum()).item(),
         'MPJPE_per_frame': per_frame.tolist(),
         'MPJPE_baseline_per_frame': (base_sum/count.clamp(min=1)).cpu().tolist(),
         'MPJPE_per_task': {task: task_err[task]/task_count[task] for task in sorted(task_err) if task_count[task] > 0},
+        'windows_full': split_windows['full'],
+        'windows_padded': split_windows['padded'],
     }
+    for name, (e, b, c) in split_err.items():
+        metrics['MPJPE_' + name] = e/c if c > 0 else None
+        metrics['MPJPE_baseline_' + name] = b/c if c > 0 else None
 
     for task, e in metrics['MPJPE_per_task'].items():
         logger.info('<epoch:{:3d}, iter:{:8,d}, Task: {}, MPJPE[cm]: {:<.5f}'.format(epoch, current_step, task, e*100))
@@ -74,8 +90,17 @@ def evaluate_forecast(model, test_loader, fps, logger, tb_writer=None, epoch=0, 
         epoch, current_step, ' '.join('t+{}:{:.2f}'.format(k+1, e*100) for k, e in enumerate(metrics['MPJPE_per_frame']))))
     logger.info('<epoch:{:3d}, iter:{:8,d}, Average positional error [cm]: {:<.5f}, Average velocity error [cm/s]: {:<.5f}, Average aria position error [cm]: {:<.5f}, Positional error baseline (last input pose) [cm]: {:<.5f}\n'.format(
         epoch, current_step, metrics['MPJPE']*100, metrics['MPJVE']*100, metrics['aria']*100, metrics['MPJPE_baseline']*100))
+    for name in ('full', 'padded'):
+        if metrics['MPJPE_' + name] is not None:
+            logger.info('<epoch:{:3d}, iter:{:8,d}, {} windows: {:,d}, MPJPE[cm]: {:<.5f}, baseline MPJPE[cm]: {:<.5f}'.format(
+                epoch, current_step, name, metrics['windows_' + name], metrics['MPJPE_' + name]*100,
+                metrics['MPJPE_baseline_' + name]*100))
     if tb_writer is not None:
         tb_writer.add_scalar('val/MPJPE_cm', metrics['MPJPE']*100, current_step)
+        for name in ('full', 'padded'):
+            if metrics['MPJPE_' + name] is not None:
+                tb_writer.add_scalar('val/MPJPE_{}_cm'.format(name), metrics['MPJPE_' + name]*100, current_step)
+                tb_writer.add_scalar('val/baseline_MPJPE_{}_cm'.format(name), metrics['MPJPE_baseline_' + name]*100, current_step)
         tb_writer.add_scalar('val/MPJVE_cm_s', metrics['MPJVE']*100, current_step)
         tb_writer.add_scalar('val/aria_position_error_cm', metrics['aria']*100, current_step)
         tb_writer.add_scalar('val/baseline_MPJPE_cm', metrics['MPJPE_baseline']*100, current_step)
@@ -117,7 +142,8 @@ def write_forecasts(save_path, dataset, forecasts, meta):
             'forecasts': {str(anchor): {'pred': to_list(f['pred']), 'aria': to_list(f['aria'])}
                           for anchor, f in sorted(take_forecasts.items())}}
     meta = dict(meta, window_size=dataset.window, future_frames=dataset.future, coord=dataset.coord,
-                pred_input=dataset.pred_input, split=dataset.split)
+                pred_input=dataset.pred_input, split=dataset.split, min_past=dataset.min_past,
+                min_future=dataset.min_future, max_gap=dataset.max_gap)
     os.makedirs(os.path.dirname(save_path) or '.', exist_ok=True)
     tmp_path = save_path + '.tmp'
     with open(tmp_path, 'w') as fp:

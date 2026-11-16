@@ -5,6 +5,9 @@ main_test_forecast.py (any checkpoint, e.g. best_G.pth) and renders:
   * per take, one PNG per saved window + a GIF sliding along the take: ego frame at the last observed
     frame | 3D view with the observed past, the forecast t+1..t+F against the ground truth and the
     head paths | bird's-eye camera trajectory | MPJPE vs horizon of that window
+  * per take, clips/<frame>.gif for a few windows played frame by frame: the observed window (ego frame +
+    ground-truth pose) plays first, then the ego frame freezes at the last observed frame while the ground
+    truth and the forecast keep playing over the future t+1..t+F
   * summary/: MPJPE vs horizon and per activity (model vs the hold-last-pose baseline), filmstrips of
     the best and worst windows, metrics.json
 
@@ -12,6 +15,7 @@ Example:
     python visualize_forecast.py
     python visualize_forecast.py --forecast_json results/results_EgoCast_15Frames/EgoExo/videos/val_forecast_best_G.json
     python visualize_forecast.py --select worst --num_takes 3 --stride 2
+    python visualize_forecast.py --clips 5 --clip_fps 10      # 5 playback clips per take at 10 fps
 """
 import os
 import json
@@ -133,7 +137,122 @@ def end_label(ax, x, y, text):
                     color=COLORS['text'])
 
 
-def render_take(take, out_dir, image_root, stride, max_windows, orbit, dpi, fps, val_curve):
+def load_image(image_root, take, a):
+    path = os.path.join(image_root, take['uid'], f"{take['frames'][a]}.png") if image_root else None
+    return Image.open(path).convert('RGB') if path and os.path.exists(path) else None
+
+
+def draw_observed_3d(ax, take, a, t, bounds, azim):
+    """Observed phase at frame t (a-W+1 <= t <= a): ground truth so far, head path from the window start."""
+    center, half, floor_z = bounds
+    start = a - take['window'] + 1
+    g, inp = take['gt'][t], take['input'][t]
+    draw_floor(ax, center, half, floor_z)
+    draw_path(ax, take['gt'][start:t + 1, NOSE], COLORS['gt'], alpha=0.8)
+    if not np.allclose(np.nan_to_num(inp), np.nan_to_num(g)):  # model input differs from GT (e.g. stage-1 poses)
+        draw_skeleton(ax, inp, COLORS['baseline'], lw=1.5, alpha=0.4, ms=8, zorder=2)
+    draw_shadow(ax, g, floor_z, COLORS['gt'])
+    draw_skeleton(ax, g, COLORS['gt'], lw=2.2, alpha=0.9)
+    ax.set_xlim(center[0] - half, center[0] + half)
+    ax.set_ylim(center[1] - half, center[1] + half)
+    ax.set_zlim(floor_z, floor_z + 2 * half)
+    ax.set_box_aspect((1, 1, 1), zoom=1.25)
+    ax.view_init(elev=18, azim=azim)
+    ax.set_axis_off()
+
+
+def render_clip(take, i, clip_dir, image_root, bounds, cam_view, y_max, dpi, fps, val_curve, hold):
+    """Window i played frame by frame: W observed frames, then F future frames with the ego view frozen."""
+    a, W, F = take['anchors'][i], take['window'], take['future']
+    os.makedirs(clip_dir, exist_ok=True)
+    top_c, top_half = cam_view
+    cam, pred_cam = take['aria'], take['pred_aria'][i]
+    ks = np.arange(1, F + 1)
+    last_img = load_image(image_root, take, a)
+    paths = []
+    for step, s in enumerate(range(-W + 1, F + 1)):  # s <= 0: observed frame a+s, s > 0: future t+s
+        observed = s <= 0
+        t = a + s
+        fig = plt.figure(figsize=(16, 7), dpi=dpi, facecolor=COLORS['surface'])
+        gs = GridSpec(2, 3, figure=fig, width_ratios=[0.9, 1.6, 0.9], height_ratios=[1, 1],
+                      left=0.02, right=0.97, top=0.86, bottom=0.08, wspace=0.1, hspace=0.45)
+
+        # --- ego view: plays during the observed window, frozen at the last observed frame afterwards
+        ax_img = fig.add_subplot(gs[:, 0])
+        img = load_image(image_root, take, t) if observed else last_img
+        if img is not None:
+            ax_img.imshow(img, alpha=1.0 if observed else 0.45)
+            if not observed:
+                ax_img.text(0.5, 0.5, f'no ego frames in the future\n(frozen at frame {take["frames"][a]})',
+                            ha='center', va='center', color=COLORS['text'], fontsize=11, fontweight='bold',
+                            transform=ax_img.transAxes)
+        else:
+            ax_img.text(0.5, 0.5, 'ego frame\nnot found', ha='center', va='center', color=COLORS['muted'],
+                        transform=ax_img.transAxes)
+        ax_img.set_title(f'Ego view · frame {take["frames"][t]}' if observed else 'Ego view · last observed frame',
+                         fontsize=11, color=COLORS['text'], loc='left')
+        ax_img.axis('off')
+
+        # --- 3D: GT over the observed window, then GT vs forecast over the future
+        ax = fig.add_subplot(gs[:, 1], projection='3d', facecolor=COLORS['surface'])
+        if observed:
+            draw_observed_3d(ax, take, a, t, bounds, -60)
+            ax.legend(handles=legend_handles()[:1], loc='upper left', frameon=False, fontsize=9, labelcolor=COLORS['text'])
+            ax.set_title(f'Observed · t{s / fps:+.1f} s ({W + s}/{W})', fontsize=11, color=COLORS['text'], loc='left')
+        else:
+            draw_window_3d(ax, take, i, s, bounds, -60)
+            ax.legend(handles=legend_handles(), loc='upper left', frameon=False, fontsize=9, labelcolor=COLORS['text'])
+            ax.set_title(f'Forecast · t+{s / fps:.1f} s ({s}/{F})  ·  {take["err"][i, s - 1] * 100:.0f} cm',
+                         fontsize=11, color=COLORS['pred'], loc='left')
+
+        # --- bird's-eye camera trajectory up to the current frame
+        ax_top = fig.add_subplot(gs[0, 2], facecolor=COLORS['surface'])
+        ax_top.plot(cam[:, 0], cam[:, 1], color=COLORS['grid'], lw=1)
+        ax_top.plot(cam[a - W + 1:min(t, a) + 1, 0], cam[a - W + 1:min(t, a) + 1, 1], color=COLORS['baseline'],
+                    lw=2, alpha=0.6, label='observed')
+        if not observed:
+            ax_top.plot(cam[a:t + 1, 0], cam[a:t + 1, 1], color=COLORS['gt'], lw=2, label=LABELS['gt'].lower())
+            ax_top.plot(np.r_[cam[a, 0], pred_cam[:s, 0]], np.r_[cam[a, 1], pred_cam[:s, 1]], color=COLORS['pred'],
+                        lw=2, label=LABELS['pred'].lower())
+            ax_top.scatter(*pred_cam[s - 1, :2], s=30, color=COLORS['pred'], zorder=5)
+        if t < len(cam):
+            ax_top.scatter(*cam[t, :2], s=40, color=COLORS['gt'] if not observed else COLORS['baseline'],
+                           edgecolors=COLORS['surface'], linewidths=2, zorder=5)
+        ax_top.set_xlim(top_c[0] - top_half, top_c[0] + top_half)
+        ax_top.set_ylim(top_c[1] - top_half, top_c[1] + top_half)
+        ax_top.set_aspect('equal')
+        ax_top.set_title("Bird's-eye camera trajectory (m)", fontsize=10, color=COLORS['text'], loc='left')
+        ax_top.legend(frameon=False, fontsize=8, loc='best', labelcolor=COLORS['text'])
+        style_axes(ax_top)
+
+        # --- error vs horizon, revealed up to the current future frame
+        ax_err = fig.add_subplot(gs[1, 2], facecolor=COLORS['surface'])
+        if val_curve is not None:
+            ax_err.plot(ks, val_curve * 100, color=COLORS['muted'], lw=1, ls=(0, (3, 2)), label='forecast, val mean')
+        n = max(0, s)
+        ax_err.plot(ks[:n], take['err_base'][i, :n] * 100, color=COLORS['baseline'], lw=2, label='baseline')
+        ax_err.plot(ks[:n], take['err'][i, :n] * 100, color=COLORS['pred'], lw=2, label='forecast')
+        if not observed:
+            ax_err.axvline(s, color=COLORS['tether'], lw=0.8, ls=(0, (2, 2)))
+        ax_err.set_ylim(0, y_max)
+        horizon_axis(ax_err, F, fps)
+        ax_err.set_title('MPJPE of this window (cm)', fontsize=10, color=COLORS['text'], loc='left')
+        ax_err.legend(frameon=False, fontsize=8, loc='upper left', labelcolor=COLORS['text'])
+        style_axes(ax_err)
+
+        fig.suptitle(take['name'], x=0.02, y=0.97, ha='left', fontsize=14, fontweight='bold', color=COLORS['text'])
+        phase = (f'OBSERVED {W + s}/{W}' if observed else f'FUTURE {s}/{F}')
+        fig.text(0.02, 0.915, f"{take['task']}  ·  observed frames {take['frames'][a - W + 1]}–{take['frames'][a]}"
+                 f"  ·  {phase}", fontsize=10, color=COLORS['muted'])
+        path = os.path.join(clip_dir, f'{step:04d}.png')
+        fig.savefig(path, facecolor=COLORS['surface'])
+        plt.close(fig)
+        paths.append(path)
+    return paths + paths[-1:] * hold  # linger on the last forecast frame before looping
+
+
+def render_take(take, out_dir, image_root, stride, max_windows, orbit, dpi, fps, val_curve, clips=0, clip_fps=None,
+                no_gif=False):
     take_dir = os.path.join(out_dir, take['name'])
     os.makedirs(take_dir, exist_ok=True)
     F = take['future']
@@ -210,6 +329,17 @@ def render_take(take, out_dir, image_root, stride, max_windows, orbit, dpi, fps,
         fig.savefig(path, facecolor=COLORS['surface'])
         plt.close(fig)
         paths.append(path)
+
+    # --- playback clips: observed window then the future, for a few evenly spaced windows
+    if clips > 0 and len(take['anchors']):
+        clip_fps = clip_fps or fps
+        for i in sorted({int(round(x)) for x in np.linspace(0, len(take['anchors']) - 1, min(clips, len(take['anchors'])))}):
+            frame = take['frames'][take['anchors'][i]]
+            clip_dir = os.path.join(take_dir, 'clips', f'frame{frame}')
+            clip_paths = render_clip(take, i, clip_dir, image_root, bounds, (top_c, top_half), y_max, dpi, fps,
+                                     val_curve, hold=int(clip_fps))
+            if not no_gif:
+                save_gif(clip_paths, os.path.join(take_dir, 'clips', f'frame{frame}.gif'), clip_fps)
     return take['name'], paths
 
 
@@ -357,6 +487,9 @@ def main():
     parser.add_argument('--orbit', type=float, default=90, help='degrees the 3D camera orbits over a take')
     parser.add_argument('--dpi', type=int, default=100)
     parser.add_argument('--gif_fps', type=float, default=4, help='GIF frame rate (one frame per saved window)')
+    parser.add_argument('--clips', type=int, default=3,
+                        help='windows per take played frame by frame (observed window, then GT vs forecast); 0: off')
+    parser.add_argument('--clip_fps', type=float, default=None, help='clip GIF frame rate (default: data fps)')
     parser.add_argument('--no_gif', action='store_true')
     parser.add_argument('--summary_only', action='store_true')
     parser.add_argument('--workers', type=int, default=8)
@@ -385,7 +518,8 @@ def main():
         return
     print('rendering:', ', '.join(t['name'] for t in chosen))
     render = partial(render_take, out_dir=out_dir, image_root=args.image_root, stride=args.stride,
-                     max_windows=args.max_windows, orbit=args.orbit, dpi=args.dpi, fps=fps, val_curve=curve)
+                     max_windows=args.max_windows, orbit=args.orbit, dpi=args.dpi, fps=fps, val_curve=curve,
+                     clips=args.clips, clip_fps=args.clip_fps, no_gif=args.no_gif)
     with Pool(min(args.workers, len(chosen))) as pool:
         for name, paths in tqdm(pool.imap_unordered(render, chosen), total=len(chosen), desc='rendering takes'):
             if not args.no_gif:

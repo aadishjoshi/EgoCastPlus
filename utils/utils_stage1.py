@@ -69,14 +69,16 @@ def export_stage1_predictions(stage1_dir, checkpoint, split, out_path, logger_na
 
 def prepare_stage1(opt, logger_name='train', phases=None):
     """Point every forecasting dataset with pred_input at the stage-1 predictions of its split,
-    exporting them once from the run in opt['stage1']['root'] into <task>/stage1_preds/.
+    exporting them once from the run in opt['stage1']['root'] into <task>/stage1_preds/
+    (or opt['stage1']['preds_dir']).
     phases: dataset phases to prepare (default: all)."""
     logger = logging.getLogger(logger_name)
     stage1_dir = opt['stage1']['root']
     checkpoint = opt['stage1']['checkpoint'] or 'best_G.pth'
     stage1_opt = load_stage1_opt(stage1_dir)
     stage1_coord = stage1_opt['datasets']['test']['coord']
-    out_dir = os.path.join(opt['path']['task'], 'stage1_preds')
+    # opt['stage1']['preds_dir'] reuses the predictions cached by another run
+    out_dir = opt['stage1'].get('preds_dir') or os.path.join(opt['path']['task'], 'stage1_preds')
     os.makedirs(out_dir, exist_ok=True)
 
     for phase, dataset_opt in opt['datasets'].items():

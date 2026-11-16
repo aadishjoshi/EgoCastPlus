@@ -361,10 +361,27 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
     opt['stage1_pred'] when pred_input is true, otherwise the ground truth. The predictions are
     converted from the stage-1 coordinates (opt['stage1_coord']) to the coordinates of this dataset.
     Train: one random anchor per take and epoch. Val: every test_stride-th anchor of every take.
+
+    Padding (defaults reproduce the original full-window-only behaviour):
+      min_past:    fewest real past frames (incl. the anchor) a window needs (default window_size).
+                   Shorter pasts are left-padded; past_mask marks the real frames.
+      min_future:  fewest real future frames a window needs (default future_frames). Shorter futures
+                   are right-padded with visible = 0 and future_mask = 0.
+      max_gap:     largest jump between consecutive frame ids (video frames) treated as continuous
+                   (default null = never cut). Past frames before a larger jump and future frames after
+                   one are masked out like padding.
+      frame_rate:  video frame rate of the frame ids, for dt (default 30).
+    Every window also returns dt (window), the time of each past frame relative to the anchor in seconds,
+    and full (bool): all window + future frames are real.
     """
     def __init__(self, opt):
         self.window = opt['window_size']
         self.future = opt['future_frames']
+        self.min_past = opt.get('min_past') or self.window
+        self.min_future = opt.get('min_future') or self.future
+        self.max_gap = opt.get('max_gap')
+        self.frame_rate = opt.get('frame_rate') or 30
+        assert 1 <= self.min_past <= self.window and 1 <= self.min_future <= self.future
         # camera json id -> first annotated frame, which defines the 'aria' coordinates of a take
         self.first_frames = {}
         super(Dataset_EgoExo_forecast, self).__init__(opt, slice_window=self.window + self.future)
@@ -388,7 +405,7 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                     continue
                 body = preds[take_uid]['body']
                 frames = [f for f in frames if f in body]
-            if len(frames) < self.window + self.future:
+            if len(frames) < self.min_past + self.min_future:
                 continue
             skeletons, flags = zip(*[self.parse_skeleton(pose[f][0]["annotation3D"]) for f in frames])
             skeletons = torch.Tensor(np.array(skeletons))
@@ -399,14 +416,44 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                 'aria': torch.Tensor(np.array([self.trajectories[take_uid][f] for f in frames])),
                 'skel_in': torch.Tensor(self.to_coord(take_uid, frames, np.array([body[f] for f in frames]))) if preds is not None else skeletons}
         del preds
+
+        # valid anchors (index of the last observed frame) of every take
+        self.take_anchors = {}
+        for take_uid, take in self.takes.items():
+            take['frame_ids'] = np.array([int(f) for f in take['frames']])
+            # segment id: increases after every jump larger than max_gap
+            gaps = np.diff(take['frame_ids'])
+            breaks = gaps > self.max_gap if self.max_gap else np.zeros(len(gaps), dtype=bool)
+            take['segment'] = np.concatenate([[0], np.cumsum(breaks)])
+            counts = [self.real_counts(take, a) for a in range(len(take['frames']))]
+            valid = [a for a, (p, f) in enumerate(counts) if p >= self.min_past and f >= self.min_future]
+            if valid:
+                self.take_anchors[take_uid] = valid
+        for take_uid in [t for t in self.takes if t not in self.take_anchors]:
+            del self.takes[take_uid]
         self.takes_uids_forecast = list(self.takes.keys())
 
         # (take_uid, index of the last observed frame)
         stride = opt.get('test_stride') or 1
         self.anchors = [(take_uid, anchor) for take_uid in self.takes_uids_forecast
-                        for anchor in range(self.window - 1, len(self.takes[take_uid]['frames']) - self.future, stride)]
-        print('Forecast takes: {}, anchors: {}, takes without stage-1 predictions: {}'.format(
-            len(self.takes), len(self.anchors), no_pred))
+                        for anchor in self.take_anchors[take_uid][::stride]]
+        full = sum(self.is_full(self.takes[t], a) for t, a in self.anchors)
+        print('Forecast takes: {}, anchors: {} (full: {}, padded: {}), takes without stage-1 predictions: {}'.format(
+            len(self.takes), len(self.anchors), full, len(self.anchors) - full, no_pred))
+
+    def real_counts(self, take, anchor):
+        """Real past (incl. the anchor) and future frames of the window ending at anchor: limited by the
+        take boundaries, window / future_frames and the segment (max_gap) of the anchor."""
+        seg = take['segment']
+        lo = max(0, anchor - self.window + 1)
+        hi = min(len(seg), anchor + 1 + self.future)
+        past = int((seg[lo:anchor + 1] == seg[anchor]).sum())
+        future = int((seg[anchor + 1:hi] == seg[anchor]).sum())
+        return past, future
+
+    def is_full(self, take, anchor):
+        past, future = self.real_counts(take, anchor)
+        return past == self.window and future == self.future
 
     def translate_poses(self, anno, cams, coord, use_rot=False):
         self.first_frames[id(cams)] = next(iter(anno))
@@ -439,18 +486,38 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
     def __getitem__(self, index):
         if self.split == "train":
             take_uid = self.takes_uids_forecast[index]
-            anchor = random.randint(self.window - 1, len(self.takes[take_uid]['frames']) - self.future - 1)
+            anchor = random.choice(self.take_anchors[take_uid])
         else:
             take_uid, anchor = self.anchors[index]
         take = self.takes[take_uid]
-        past = slice(anchor - self.window + 1, anchor + 1)
-        future = slice(anchor + 1, anchor + 1 + self.future)
+        n_past, n_future = self.real_counts(take, anchor)
+        past = slice(anchor - n_past + 1, anchor + 1)
+        future = slice(anchor + 1, anchor + 1 + n_future)
 
-        condition = torch.cat([take['skel_in'][past].reshape(self.window, -1), take['aria'][past]], dim=1)
+        # left-pad the past, right-pad the future with zeros
+        real_cond = torch.cat([take['skel_in'][past].reshape(n_past, -1), take['aria'][past]], dim=1)
+        condition = real_cond.new_zeros(self.window, real_cond.shape[1])
+        condition[self.window - n_past:] = real_cond
+        past_mask = torch.zeros(self.window)
+        past_mask[self.window - n_past:] = 1
+        dt = torch.zeros(self.window)
+        dt[self.window - n_past:] = torch.from_numpy(
+            (take['frame_ids'][past] - take['frame_ids'][anchor]) / self.frame_rate).float()
+
+        def pad_future(x):
+            out = x.new_zeros((self.future,) + tuple(x.shape[1:]))
+            out[:n_future] = x[future]
+            return out
+        future_mask = torch.zeros(self.future)
+        future_mask[:n_future] = 1
         return {'cond': condition,
-                'gt': take['gt'][future],
-                'visible': take['visible'][future],
-                'aria': take['aria'][future],
+                'past_mask': past_mask,
+                'dt': dt,
+                'gt': pad_future(take['gt']),
+                'visible': pad_future(take['visible']),
+                'aria': pad_future(take['aria']),
+                'future_mask': future_mask,
+                'full': n_past == self.window and n_future == self.future,
                 'task': torch.tensor(self.takes_metadata[take_uid]['task_id']),
                 'task_name': self.takes_metadata[take_uid]['parent_task_name'],
                 'take_uid': take_uid,
