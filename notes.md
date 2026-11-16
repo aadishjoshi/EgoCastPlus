@@ -687,6 +687,71 @@ burst. 18 % → 0 %.*
 
 ---
 
+## 14. Stage-1 video backbone: SpaceTimeTransformer or VideoMAE V2-g (branch `aj_extentions4`)
+
+The stage-1 video model is now chosen in the options file, under `netG`:
+
+```
+"video_backbone": "spacetimetransformer"   // default if omitted | "videomae_v2_g"
+```
+
+Options files without the key (including old saved stage-1 options that `load_stage1_opt()` reads) fall back to
+SpaceTimeTransformer, so existing runs behave as before.
+
+### Code
+- `models/video_backbones.py` (new):
+  - `define_video_model(opt)` builds the backbone; used by `network.py` and `network_future.py`.
+  - `load_video_pretrained(netG, bare_netG, opt)` loads the backbone weights; replaces the EgoVLP loading
+    block that was duplicated in `ModelEgoCast.load` and `ModelEgoCastEval.load` (`models/model_egocast.py`).
+  - `VideoMAEv2ViT`: VideoMAE V2 ViT-g (embed 1408, depth 40, 16 heads, mlp ratio 48/11, patch 14, tubelet 2,
+    fixed sinusoid position embedding, mean pooling + `fc_norm`). Parameter names follow the official
+    OpenGVLab code, so official checkpoints load directly (`module.` / `model.` / `encoder.` prefixes stripped,
+    `head.*` and decoder keys dropped).
+  - `VideoMAEv2Encoder`: wraps the ViT for the EgoCast image window.
+
+### The output does not change for the forecasting module
+Both backbones return **B × 768** (`VIDEO_FEATURE_DIM`). For VideoMAE, a `Linear(1408→768)` projects the pooled
+feature. So the stabilizer (`Linear(768 + embed_dim → 256)`), the stage-1 output (51 dims) and the per-frame
+skeletons exported to `stage1_preds/` keep the same shapes.
+
+### VideoMAE input
+```
+B×21×3×224×224 (window_size+1, ImageNet-normalized)
+  → sample 16 frames evenly (video_num_frames)  → B×3×16×224×224
+  → Conv3d patch embed (2×14×14) → 8·16·16 = 2048 tokens × 1408
+  → 40 blocks → mean pool → fc_norm → Linear(1408→768) → B×768
+```
+Shorter windows at test time (the first frames of a take) are resampled to 16 frames the same way.
+Images not 224×224 are resized.
+
+### Options (`options/train_egocast_video_videomae.json`)
+| Key | Default | Meaning |
+|---|---|---|
+| `video_backbone` | `spacetimetransformer` | `spacetimetransformer` \| `videomae_v2_g` |
+| `video_pretrained` | `model_zoo/egovlp.pth` / `model_zoo/vit_g_hybrid_pt_1200e_k710_ft.pth` | backbone weights |
+| `video_num_frames` | 16 | frames fed to ViT-g (even; pretrained with 16) |
+| `video_freeze` | false | freeze the backbone (train only projection + pose transformer + stabilizer) |
+| `video_grad_checkpoint` | true | recompute ViT-g block activations in backward to save memory |
+
+Results go to `results/EgoCast_Video_VideoMAEv2g`.
+
+### Checks (one L40S, random weights for ViT-g)
+- Both backbones: feature `(B, 768)`, network output `(B, 51)`, also on short test windows.
+- ViT-g video model: 1012.7M params (SpaceTimeTransformer: 114.2M).
+- Forward + backward at batch 2: peak 8.9 GB (ViT-g, grad checkpointing) vs 10.3 GB (SpaceTimeTransformer).
+  Adam state for 1B params adds ~8 GB.
+- Checkpoint loader tested on synthetic checkpoints in the official fine-tuned and pre-trained layouts.
+- Default EgoVLP loading still works after the refactor.
+
+### To run
+1. Download the ViT-g weights (e.g. `vit_g_hybrid_pt_1200e_k710_ft.pth`) from the OpenGVLab/VideoMAEv2
+   model zoo (behind a request form) into `model_zoo/`.
+2. Train with `options/train_egocast_video_videomae.json`. The log prints how many tensors loaded;
+   loading stops with an error if fewer than half match.
+3. A new stage 1 means new `stage1_preds/`: point the forecaster's `stage1.root` at the new run.
+
+---
+
 ## Open follow-ups
 - [ ] Compare forecaster MPJPE vs `MPJPE_baseline` in `logs/run_forecasting_20261102_1e5.log`.
 - [ ] Replace flatten + `AdaptiveAvgPool1d` in `network_future.py` with last-token / temporal mean / CLS token.
@@ -709,3 +774,5 @@ burst. 18 % → 0 %.*
 - [ ] Add Holt (linear-trend ETS) per-joint baseline next to hold-last-pose in `evaluate_forecast`.
 - [ ] Train stage 1 with `gt_clean: true` vs without; compare on raw val MPJPE.
 - [ ] Delete `stage1_preds/` after retraining stage 1, then retrain the forecaster.
+- [ ] Get VideoMAE V2-g weights and train stage 1 with `videomae_v2_g`; compare val MPJPE with SpaceTimeTransformer (§14).
+- [ ] If ViT-g OOMs or is slow at bs 4: try `video_freeze: true` or bf16 autocast.

@@ -14,6 +14,7 @@ from IPython import embed
 from utils.utils_transform import bgs
 from utils import utils_transform
 from models.video_transformer import SpaceTimeTransformer
+from models.video_backbones import load_video_pretrained
 #from utils import utils_visualize as vis
 #from human_body_prior.tools.rotation_tools import aa2matrot,local2global_pose,matrot2aa
 
@@ -69,21 +70,8 @@ class ModelEgoCast(ModelBase):
     # ----------------------------------------
     def load(self, test=False):
         if self.opt['netG']['video_model']:
-            load_path_video = 'model_zoo/egovlp.pth'
-            print('Loading model for video [{:s}] ...'.format(load_path_video))
-            model_video = torch.load(load_path_video, map_location='cpu', weights_only=False)
-            m_video_statedict = model_video['state_dict']
-            #new_state_dict = {}
-            #for (key, param) in m_video_statedict.items():
-            #    if 'module.video_model' in key:
-            #        new_key = key[19:]
-            #        new_state_dict[new_key]=param
-            dims = self.netG.state_dict()['module.video_model.temporal_embed'].shape
-            new_temporal_embed = torch.zeros([m_video_statedict['module.video_model.temporal_embed'].shape[0], dims[1], dims[2]])
-            new_temporal_embed[:, :m_video_statedict['module.video_model.temporal_embed'].shape[1]] = m_video_statedict['module.video_model.temporal_embed']
-            m_video_statedict['module.video_model.temporal_embed'] = new_temporal_embed
-            
-            self.netG.load_state_dict(m_video_statedict, strict=False)
+            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-g
+            load_video_pretrained(self.netG, self.get_bare_model(self.netG), self.opt)
             
         load_path_G = self.opt['path']['pretrained_netG'] if test == False else self.opt['path']['pretrained']
         if load_path_G is not None:
@@ -511,21 +499,8 @@ class ModelEgoCastEval(ModelBase):
     # ----------------------------------------
     def load(self, test=False):
         if self.opt['netG']['video_model']:
-            load_path_video = 'model_zoo/egovlp.pth'
-            print('Loading model for video [{:s}] ...'.format(load_path_video))
-            model_video = torch.load(load_path_video, map_location='cpu', weights_only=False)
-            m_video_statedict = model_video['state_dict']
-            #new_state_dict = {}
-            #for (key, param) in m_video_statedict.items():
-            #    if 'module.video_model' in key:
-            #        new_key = key[19:]
-            #        new_state_dict[new_key]=param
-            dims = self.netG.state_dict()['module.video_model.temporal_embed'].shape
-            new_temporal_embed = torch.zeros([m_video_statedict['module.video_model.temporal_embed'].shape[0], dims[1], dims[2]])
-            new_temporal_embed[:, :m_video_statedict['module.video_model.temporal_embed'].shape[1]] = m_video_statedict['module.video_model.temporal_embed']
-            m_video_statedict['module.video_model.temporal_embed'] = new_temporal_embed
-            
-            self.netG.load_state_dict(m_video_statedict, strict=False)
+            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-g
+            load_video_pretrained(self.netG, self.get_bare_model(self.netG), self.opt)
             
         load_path_G = self.opt['path']['pretrained_netG'] if test == False else self.opt['path']['pretrained']
         if load_path_G is not None:
