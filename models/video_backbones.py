@@ -4,8 +4,8 @@ Video backbones of the stage-1 (current-frame estimation) EgoCast network.
 opt['netG']['video_backbone'] selects the backbone:
   - "spacetimetransformer" (default, also when the key is missing): Frozen-in-Time SpaceTimeTransformer
     initialised from EgoVLP (model_zoo/egovlp.pth)
-  - "videomae_v2_g": VideoMAE V2 ViT-giant (https://arxiv.org/abs/2303.16727, https://github.com/OpenGVLab/VideoMAEv2)
-    initialised from e.g. model_zoo/vit_g_hybrid_pt_1200e_k710_ft.pth
+  - "videomae_v2_s": VideoMAE V2 ViT-small (https://arxiv.org/abs/2303.16727, https://github.com/OpenGVLab/VideoMAEv2)
+    initialised from model_zoo/vit_s_k710_dl_from_giant.pth (ViT-S distilled from ViT-g, fine-tuned on K710)
 
 Both take the image window B x F x C x H x W (ImageNet-normalised, as given by the dataset) and return a
 B x VIDEO_FEATURE_DIM feature, so the stabilizer head, the checkpoint format of everything but the
@@ -15,7 +15,7 @@ Optional netG keys:
   - "video_pretrained": path of the backbone weights (default per backbone, see DEFAULT_PRETRAINED)
   - "video_num_frames": frames fed to VideoMAE V2, sampled uniformly from the window (default 16, even)
   - "video_freeze": freeze the backbone weights (default false)
-  - "video_grad_checkpoint": gradient checkpointing of the VideoMAE V2 blocks (default true)
+  - "video_grad_checkpoint": gradient checkpointing of the VideoMAE V2 blocks (default false)
 """
 
 import math
@@ -31,10 +31,10 @@ from models.video_transformer import SpaceTimeTransformer
 
 VIDEO_FEATURE_DIM = 768  # feature size the stabilizer expects (SpaceTimeTransformer embed_dim)
 
-BACKBONES = ('spacetimetransformer', 'videomae_v2_g')
+BACKBONES = ('spacetimetransformer', 'videomae_v2_s')
 DEFAULT_PRETRAINED = {
     'spacetimetransformer': 'model_zoo/egovlp.pth',
-    'videomae_v2_g': 'model_zoo/vit_g_hybrid_pt_1200e_k710_ft.pth',
+    'videomae_v2_s': 'model_zoo/vit_s_k710_dl_from_giant.pth',
 }
 
 
@@ -58,7 +58,7 @@ def define_video_model(opt):
         model = SpaceTimeTransformer(num_frames=window)
     else:
         model = VideoMAEv2Encoder(num_frames=int(_net_opt(opt, 'video_num_frames', 16)),
-                                  grad_checkpoint=bool(_net_opt(opt, 'video_grad_checkpoint', True)))
+                                  grad_checkpoint=bool(_net_opt(opt, 'video_grad_checkpoint', False)))
     if _net_opt(opt, 'video_freeze', False):
         for p in model.parameters():
             p.requires_grad = False
@@ -86,7 +86,7 @@ def load_video_pretrained(netG, bare_netG, opt):
 
 
 # --------------------------------------------
-# VideoMAE V2 ViT-g
+# VideoMAE V2 ViT-S
 # --------------------------------------------
 
 def sinusoid_encoding_table(n_position, d_hid):
@@ -155,12 +155,12 @@ class _Block(nn.Module):
 
 
 class VideoMAEv2ViT(nn.Module):
-    """VideoMAE V2 vision transformer encoder (vit_giant_patch14_224 by default), mean-pooled features.
+    """VideoMAE V2 vision transformer encoder (vit_small_patch16_224), mean-pooled features.
     Parameter names follow the official implementation so its checkpoints load directly."""
 
-    def __init__(self, img_size=224, patch_size=14, in_chans=3, embed_dim=1408, depth=40, num_heads=16,
-                 mlp_ratio=48 / 11, tubelet_size=2, num_frames=16, drop_path_rate=0., init_values=0.,
-                 grad_checkpoint=True):
+    def __init__(self, img_size=224, patch_size=16, in_chans=3, embed_dim=384, depth=12, num_heads=6,
+                 mlp_ratio=4., tubelet_size=2, num_frames=16, drop_path_rate=0., init_values=0.,
+                 grad_checkpoint=False):
         super().__init__()
         self.embed_dim = embed_dim
         self.patch_size = patch_size
@@ -209,14 +209,14 @@ class VideoMAEv2ViT(nn.Module):
         missing, unexpected = self.load_state_dict(new_state_dict, strict=False)
         print('VideoMAE V2: loaded {}/{} tensors, missing: {}'.format(len(new_state_dict), len(own), missing))
         if len(new_state_dict) < len(own) // 2:
-            raise RuntimeError('VideoMAE V2 checkpoint does not match the ViT-g encoder (missing: {})'.format(missing[:10]))
+            raise RuntimeError('VideoMAE V2 checkpoint does not match the ViT-S encoder (missing: {})'.format(missing[:10]))
 
 
 class VideoMAEv2Encoder(nn.Module):
-    """VideoMAE V2 ViT-g taking the EgoCast image window (B x F x C x H x W) and returning B x VIDEO_FEATURE_DIM,
+    """VideoMAE V2 ViT-S taking the EgoCast image window (B x F x C x H x W) and returning B x VIDEO_FEATURE_DIM,
     like SpaceTimeTransformer. The window is resampled uniformly to num_frames frames (the pre-training length)."""
 
-    def __init__(self, num_frames=16, grad_checkpoint=True, out_dim=VIDEO_FEATURE_DIM):
+    def __init__(self, num_frames=16, grad_checkpoint=False, out_dim=VIDEO_FEATURE_DIM):
         super().__init__()
         if num_frames % 2:
             raise ValueError('video_num_frames must be even (VideoMAE V2 tubelet size is 2), got {}'.format(num_frames))

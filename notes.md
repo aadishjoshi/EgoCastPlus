@@ -687,12 +687,12 @@ burst. 18 % → 0 %.*
 
 ---
 
-## 14. Stage-1 video backbone: SpaceTimeTransformer or VideoMAE V2-g (branch `aj_extentions4`)
+## 14. Stage-1 video backbone: SpaceTimeTransformer or VideoMAE V2-S (branch `aj_extentions4`)
 
 The stage-1 video model is now chosen in the options file, under `netG`:
 
 ```
-"video_backbone": "spacetimetransformer"   // default if omitted | "videomae_v2_g"
+"video_backbone": "spacetimetransformer"   // default if omitted | "videomae_v2_s"
 ```
 
 Options files without the key (including old saved stage-1 options that `load_stage1_opt()` reads) fall back to
@@ -703,14 +703,14 @@ SpaceTimeTransformer, so existing runs behave as before.
   - `define_video_model(opt)` builds the backbone; used by `network.py` and `network_future.py`.
   - `load_video_pretrained(netG, bare_netG, opt)` loads the backbone weights; replaces the EgoVLP loading
     block that was duplicated in `ModelEgoCast.load` and `ModelEgoCastEval.load` (`models/model_egocast.py`).
-  - `VideoMAEv2ViT`: VideoMAE V2 ViT-g (embed 1408, depth 40, 16 heads, mlp ratio 48/11, patch 14, tubelet 2,
+  - `VideoMAEv2ViT`: VideoMAE V2 ViT-S (embed 384, depth 12, 6 heads, mlp ratio 4, patch 16, tubelet 2,
     fixed sinusoid position embedding, mean pooling + `fc_norm`). Parameter names follow the official
     OpenGVLab code, so official checkpoints load directly (`module.` / `model.` / `encoder.` prefixes stripped,
     `head.*` and decoder keys dropped).
   - `VideoMAEv2Encoder`: wraps the ViT for the EgoCast image window.
 
 ### The output does not change for the forecasting module
-Both backbones return **B × 768** (`VIDEO_FEATURE_DIM`). For VideoMAE, a `Linear(1408→768)` projects the pooled
+Both backbones return **B × 768** (`VIDEO_FEATURE_DIM`). For VideoMAE, a `Linear(384→768)` projects the pooled
 feature. So the stabilizer (`Linear(768 + embed_dim → 256)`), the stage-1 output (51 dims) and the per-frame
 skeletons exported to `stage1_preds/` keep the same shapes.
 
@@ -718,8 +718,8 @@ skeletons exported to `stage1_preds/` keep the same shapes.
 ```
 B×21×3×224×224 (window_size+1, ImageNet-normalized)
   → sample 16 frames evenly (video_num_frames)  → B×3×16×224×224
-  → Conv3d patch embed (2×14×14) → 8·16·16 = 2048 tokens × 1408
-  → 40 blocks → mean pool → fc_norm → Linear(1408→768) → B×768
+  → Conv3d patch embed (2×16×16) → 8·14·14 = 1568 tokens × 384
+  → 12 blocks → mean pool → fc_norm → Linear(384→768) → B×768
 ```
 Shorter windows at test time (the first frames of a take) are resampled to 16 frames the same way.
 Images not 224×224 are resized.
@@ -727,28 +727,108 @@ Images not 224×224 are resized.
 ### Options (`options/train_egocast_video_videomae.json`)
 | Key | Default | Meaning |
 |---|---|---|
-| `video_backbone` | `spacetimetransformer` | `spacetimetransformer` \| `videomae_v2_g` |
-| `video_pretrained` | `model_zoo/egovlp.pth` / `model_zoo/vit_g_hybrid_pt_1200e_k710_ft.pth` | backbone weights |
-| `video_num_frames` | 16 | frames fed to ViT-g (even; pretrained with 16) |
+| `video_backbone` | `spacetimetransformer` | `spacetimetransformer` \| `videomae_v2_s` |
+| `video_pretrained` | `model_zoo/egovlp.pth` / `model_zoo/vit_s_k710_dl_from_giant.pth` | backbone weights |
+| `video_num_frames` | 16 | frames fed to ViT-S (even; pretrained with 16) |
 | `video_freeze` | false | freeze the backbone (train only projection + pose transformer + stabilizer) |
-| `video_grad_checkpoint` | true | recompute ViT-g block activations in backward to save memory |
+| `video_grad_checkpoint` | false | recompute ViT-S block activations in backward to save memory |
 
-Results go to `results/EgoCast_Video_VideoMAEv2g`.
+Results go to `results/EgoCast_Video_VideoMAEv2s`.
 
-### Checks (one L40S, random weights for ViT-g)
-- Both backbones: feature `(B, 768)`, network output `(B, 51)`, also on short test windows.
-- ViT-g video model: 1012.7M params (SpaceTimeTransformer: 114.2M).
-- Forward + backward at batch 2: peak 8.9 GB (ViT-g, grad checkpointing) vs 10.3 GB (SpaceTimeTransformer).
-  Adam state for 1B params adds ~8 GB.
+ViT-S replaced the earlier ViT-g backbone: the ViT-g weights are behind a request form, while the distilled ViT-S
+weights are a direct download, and ViT-S (~22M params) is far smaller than ViT-g (~1B) and SpaceTimeTransformer (114M).
+
+### Checks
 - Checkpoint loader tested on synthetic checkpoints in the official fine-tuned and pre-trained layouts.
 - Default EgoVLP loading still works after the refactor.
 
 ### To run
-1. Download the ViT-g weights (e.g. `vit_g_hybrid_pt_1200e_k710_ft.pth`) from the OpenGVLab/VideoMAEv2
-   model zoo (behind a request form) into `model_zoo/`.
+1. Download the ViT-S weights into `model_zoo/`:
+   `wget -O model_zoo/vit_s_k710_dl_from_giant.pth https://huggingface.co/OpenGVLab/VideoMAE2/resolve/main/distill/vit_s_k710_dl_from_giant.pth`
 2. Train with `options/train_egocast_video_videomae.json`. The log prints how many tensors loaded;
    loading stops with an error if fewer than half match.
 3. A new stage 1 means new `stage1_preds/`: point the forecaster's `stage1.root` at the new run.
+
+---
+
+## 15. Bug: stage-1 (current-frame) MPJVE ignores the visibility mask
+
+### Symptom (`logs/run_video_model_20261115_1e4.log`, VideoMAE V2-S stage 1)
+MPJVE is flat for the whole run while MPJPE improves ~15%:
+
+| iter | MPJPE (cm) | MPJVE (cm/s) |
+|---|---|---|
+| 1,000 | 17.13 | 172.09 |
+| 3,000 | 15.41 | 170.95 |
+| 8,000 | 14.55 | 172.08 |
+| 17,000 | 14.57 | 173.11 |
+
+- Per-task MPJVE barely moves either: Cooking 303.2 → 300.6, Bike Repair 210.5 → 210.3 (iter 1k → 17k).
+- Cooking (almost no motion) scores **worst** at ~300 cm/s, versus Dance ~123. That's backwards for a real velocity error.
+- ~3 m/s at 10 fps is ~30 cm between consecutive frames, twice the whole MPJPE. Jitter alone can't do that.
+
+→ The metric is dominated by something fixed in the data, not by the predictions. **Don't use stage-1 MPJVE
+from this log (or earlier stage-1 logs) to compare checkpoints or models.** Pick checkpoints on MPJPE.
+
+### Cause
+`main_train_egocast.py:477-481` (same pattern in `main_test_egocast.py:185-189` with `×60`, and
+`main_test_multiprocessing.py`):
+```python
+gt_velocity = (gt_position[1:] - gt_position[:-1])*10
+predicted_velocity = (predicted_position[1:] - predicted_position[:-1])*10
+data_vel = model.visible[0]*torch.mean(torch.sqrt(torch.sum(torch.square(gt_velocity-predicted_velocity),axis=-1)))
+vel_error_ = data_vel.sum()/(data_vel!=0).sum()
+```
+1. `torch.mean` reduces to a scalar **before** the mask is applied. `visible * scalar`, then `sum / nonzero-count`,
+   gives back the same scalar. **The mask is a no-op**: every joint and frame pair counts.
+2. Unannotated joints have placeholder GT `(-1,-1,-1)` (`data/dataset_egoexo.py:268-275`). When a joint switches
+   between annotated and unannotated, its GT "jumps" ~2–3 m in one frame, i.e. ~20–30 m/s at 10 fps. No prediction
+   matches that, so each toggle adds a large constant error. That's the ~170 cm/s floor. Close-up tasks (Cooking,
+   Bike Repair) have more joints flickering in and out, hence higher MPJVE.
+3. Also: the mean is per sample, then averaged over samples. Samples with few valid joints weigh as much as
+   fully annotated ones.
+4. `×10` assumes consecutive test frames are 0.1 s apart. Not verified for the stage-1 test sequence
+   (subsampling / missing frames would make the steps longer).
+
+Which pairs `visible[t] * visible[t-1]` keeps:
+
+| visible[t-1] | visible[t] | GT velocity |
+|---|---|---|
+| 1 | 1 | real motion ✅ |
+| 1 | 0 | real → (-1,-1,-1): fake jump ❌ |
+| 0 | 1 | (-1,-1,-1) → real: fake jump ❌ |
+| 0 | 0 | (-1,-1,-1) → (-1,-1,-1): fake zero ❌ |
+
+### Where it comes from
+- Missing joints are a property of **Ego-Exo4D**: the body-pose annotations only include joints recovered in that frame.
+- The `(-1,-1,-1)` placeholder and the broken metric are both in **`9fa9755 initial commit`** (the imported EgoCast
+  code). None of our patches touched them (`git blame`).
+- Our forecasting eval (`evaluate_forecast()`, `utils/utils_forecast.py`, §11) already does it correctly.
+- If upstream EgoCast's released eval is the same, **published EgoCast MPJVE numbers likely include this artifact.**
+  Diff against the official repo before claiming it.
+
+### Patch plan
+1. Replace the stage-1 velocity block with the masked version from `utils_forecast.py`:
+   ```python
+   vel_visible = model.visible[0][1:] * model.visible[0][:-1]                 # T-1 × J, both frames annotated
+   vel_err = torch.sqrt(torch.sum(torch.square(
+       torch.diff(gt_position, dim=0) - torch.diff(predicted_position, dim=0)), axis=-1)) * fps
+   vel_sum += (vel_visible * vel_err).sum();  vel_count += vel_visible.sum()
+   MPJVE = vel_sum / vel_count                                                # pooled over the whole test set
+   ```
+   Apply it in `main_train_egocast.py`, `main_test_egocast.py` and `main_test_multiprocessing.py`. Better: one shared
+   helper used by all three and by `evaluate_forecast()`.
+2. Take `fps` from the options/dataset instead of the hard-coded `10` / `60`. Check the real frame spacing of the
+   stage-1 test sequence, and mask pairs whose frame gap exceeds one step.
+3. Pool sums and counts over the whole test set (per task too), not mean of per-sample means.
+4. Keep the old computation as `MPJVE_legacy` for comparison with published EgoCast numbers.
+5. Log the zero-velocity reference (mean GT joint speed over valid pairs) next to MPJVE.
+6. Rescore saved stage-1 checkpoints (`results/EgoCast_Video_VideoMAEv2s`, SpaceTimeTransformer run) with the fixed
+   metric. Expect MPJVE to drop well below 170 and to change across checkpoints.
+
+### Reporting
+Report both: legacy MPJVE (comparable with EgoCast / prior work) and corrected masked MPJVE (the one we trust),
+with a footnote on the difference.
 
 ---
 
@@ -774,5 +854,9 @@ Results go to `results/EgoCast_Video_VideoMAEv2g`.
 - [ ] Add Holt (linear-trend ETS) per-joint baseline next to hold-last-pose in `evaluate_forecast`.
 - [ ] Train stage 1 with `gt_clean: true` vs without; compare on raw val MPJPE.
 - [ ] Delete `stage1_preds/` after retraining stage 1, then retrain the forecaster.
-- [ ] Get VideoMAE V2-g weights and train stage 1 with `videomae_v2_g`; compare val MPJPE with SpaceTimeTransformer (§14).
-- [ ] If ViT-g OOMs or is slow at bs 4: try `video_freeze: true` or bf16 autocast.
+- [ ] Get VideoMAE V2-S weights and train stage 1 with `videomae_v2_s`; compare val MPJPE with SpaceTimeTransformer (§14).
+- [ ] Fix stage-1 MPJVE masking in `main_train_egocast.py` / `main_test_egocast.py` / `main_test_multiprocessing.py` (§15).
+- [ ] Shared MPJVE helper with `fps` from options; keep `MPJVE_legacy` alongside (§15).
+- [ ] Verify the frame spacing of the stage-1 test sequence (is `×10` right?) (§15).
+- [ ] Rescore saved stage-1 checkpoints with the fixed MPJVE; log the zero-velocity reference (§15).
+- [ ] Diff the official EgoCast repo's eval code: does published MPJVE have the same bug? (§15)

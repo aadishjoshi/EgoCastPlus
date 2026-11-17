@@ -63,7 +63,7 @@
     , "init_bn_type": "uniform"         // "uniform" | "constant"
     , "init_gain": 0.2
     , "video_model":true
-    , "video_backbone": "spacetimetransformer" // "spacetimetransformer" (default if omitted, EgoVLP init) | "videomae_v2_g"
+    , "video_backbone": "spacetimetransformer" // "spacetimetransformer" (default if omitted, EgoVLP init) | "videomae_v2_s"
     , "use_rot": false
   }
 

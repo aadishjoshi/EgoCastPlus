@@ -70,7 +70,7 @@ class ModelEgoCast(ModelBase):
     # ----------------------------------------
     def load(self, test=False):
         if self.opt['netG']['video_model']:
-            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-g
+            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-S
             load_video_pretrained(self.netG, self.get_bare_model(self.netG), self.opt)
             
         load_path_G = self.opt['path']['pretrained_netG'] if test == False else self.opt['path']['pretrained']
@@ -513,7 +513,7 @@ class ModelEgoCastEval(ModelBase):
     # ----------------------------------------
     def load(self, test=False):
         if self.opt['netG']['video_model']:
-            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-g
+            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-S
             load_video_pretrained(self.netG, self.get_bare_model(self.netG), self.opt)
             
         load_path_G = self.opt['path']['pretrained_netG'] if test == False else self.opt['path']['pretrained']
