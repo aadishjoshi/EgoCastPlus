@@ -3,7 +3,7 @@ import torch.nn as nn
 from IPython import embed
 import math
 from utils import utils_transform
-from models.video_transformer import SpaceTimeTransformer
+from models.video_backbones import define_video_model, VIDEO_FEATURE_DIM
 
 nn.Module.dump_patches = True
 
@@ -26,9 +26,9 @@ class EgoCast(nn.Module):
         else:
             out_dim =51
         if self.include_video:
-            self.video_model = SpaceTimeTransformer(num_frames=opt['datasets']['train']['window_size']+1)
+            self.video_model = define_video_model(opt)  # B x VIDEO_FEATURE_DIM for every backbone
             self.stabilizer = nn.Sequential(
-                            nn.Linear(768+embed_dim, 256), #embed_dim+768
+                            nn.Linear(VIDEO_FEATURE_DIM+embed_dim, 256), #embed_dim+768
                             nn.ReLU(),
                             nn.Linear(256, out_dim)
             )
