@@ -1,0 +1,14 @@
+26-11-23 10:58:57.855 : Evaluating [results/jh3_forecast_velocity_aug\EgoExo\models\best_G.pth] on [val]
+26-11-23 10:58:57.857 : Using cached stage-1 predictions [results/jh3_forecast_velocity_aug\EgoExo\stage1_preds\val_pred_best_G.json]
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, Task: Basketball, MPJPE[cm]: 33.52001
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, Task: Bike Repair, MPJPE[cm]: 16.80935
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, Task: Cooking, MPJPE[cm]: 11.90306
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, Task: Dance, MPJPE[cm]: 36.59885
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, Task: Health, MPJPE[cm]: 6.64374
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, Task: Music, MPJPE[cm]: 11.63043
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, Task: Soccer, MPJPE[cm]: 53.78998
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, MPJVE per task [cm/s]: Basketball:92.56 Bike Repair:41.42 Cooking:46.51 Dance:142.58 Health:27.63 Music:36.41 Soccer:284.02
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, MPJPE per future frame [cm]: t+1:12.41 t+2:13.54 t+3:14.73 t+4:15.90 t+5:17.04 t+6:18.12 t+7:19.17 t+8:20.18 t+9:21.17 t+10:22.11 t+11:23.00 t+12:23.85 t+13:24.65 t+14:25.40 t+15:26.09
+26-11-23 11:00:54.316 : <epoch:  0, iter:       0, Average positional error [cm]: 19.82439, Average velocity error [cm/s]: 66.89485, Average aria position error [cm]: 11.86451, Positional error baseline (last input pose) [cm]: 23.22238
+
+26-11-23 11:01:17.979 : Saved the forecasts of 2,143 windows to [results/jh3_forecast_velocity_aug\EgoExo\videos\val_forecast_best_G.json]
