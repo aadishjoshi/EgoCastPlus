@@ -1,0 +1,7 @@
+*/*.png
+weights/*
+results/*
+*.pt
+*__pycache__*
+model_zoo/*
+ego4d.egg-info/*
