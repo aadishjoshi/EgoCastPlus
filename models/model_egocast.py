@@ -440,9 +440,6 @@ class ModelEgoCastForecast(ModelEgoCast):
                             else torch.ones(self.gt.shape[:2], device=self.device))             # B x future
         self.full = data['full'] if 'full' in data else torch.ones(self.gt.shape[0], dtype=torch.bool)
 
-    def netG_forward(self):
-        self.E_global_orientation = self.netG(self.L, past_mask=self.past_mask, dt=self.dt)
-
     def aria_loss(self, pred, gt):
         # L1 averaged over the real future frames (equals nn.L1Loss() without padding)
         frame_loss = torch.abs(pred - gt).mean(axis=-1)
@@ -454,16 +451,20 @@ class ModelEgoCastForecast(ModelEgoCast):
         # rel_input defaults to velocity, so the earlier velocity configs keep meaning relative input + velocity
         rel_input = velocity if opt_net['rel_input'] is None else bool(opt_net['rel_input'])
         if not velocity and not rel_input:
-            return super(ModelEgoCastForecast, self).netG_forward()
+            self.E_global_orientation = self.netG(self.L, past_mask=self.past_mask, dt=self.dt)
+            return
         B, _, D = self.L.shape
-        last = self.L[:, -1]                            # B x (51 + aria): last observed skeleton + camera
+        last = self.L[:, -1]                            # B x (51 + aria): last observed skeleton + camera (always real)
         shift = self.L.new_zeros(B, D)
         if rel_input:
             # shift the 17 joints and the camera position (18 x 3 values) by the last observed camera
             # position, not the camera rotation; self.L itself stays untouched: the evaluation reads the
             # last observed pose from it
             shift[:, :54] = last[:, 51:54].repeat(1, 18)
-        out = self.netG(self.L - shift[:, None]).reshape(B, self.gt.shape[1], -1)
+        net_in = self.L - shift[:, None]
+        if self.past_mask is not None:
+            net_in = net_in*self.past_mask[..., None]   # padded past frames stay zero after the shift
+        out = self.netG(net_in, past_mask=self.past_mask, dt=self.dt).reshape(B, self.gt.shape[1], -1)
         if velocity:
             position = last[:, None, :54] + torch.cumsum(out[..., :54], dim=1)
             rotation = last[:, None, 54:] + out[..., 54:]
