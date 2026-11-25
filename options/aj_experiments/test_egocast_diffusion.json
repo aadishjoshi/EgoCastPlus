@@ -1,0 +1,120 @@
+{
+    "task": "Test_EgoCast"  //  root/task/videos-models-options
+    , "model": "egocast_diffusion" // "plain"
+    , "gpu_ids": [1,2,3] //
+  
+    , "merge_bn": true               // merge BN
+    , "merge_bn_startpoint": 400000  // merge BN after N iterations
+  
+    , "path": {
+      "root": "results/testing_diffusion"// Name of root results directory         
+      , "pretrained_netG": "results/aj_forecast_velocity_aug_motion_diffusion_v2/EgoExo/models/best_G.pth" //  Name of checkpoint file 
+    }
+    , "support_dir": "support_data/"
+    ,"wandb_mode":"online" //online, disabled
+    ,"wandb_name":"egoexo_future" //avatarposer,avatarposer_future
+    , "datasets": {
+      "train": {
+        "name": "train_dataset"           // just name
+        , "dataset_type": "egoexo"        
+        , "dataroot": "/home/jmk445/datasets/egodataset/dataset"// path of training dataset
+        , "split": "train"
+        , "dataloader_shuffle": true
+        , "dataloader_num_workers": 0
+        , "dataloader_batch_size": 24     // batch size 1 | 16 | 32 | 48 | 64 | 128 | 256
+        , "num_input": 1
+        , "window_size": 80
+        , "fold": 1
+        , "single_joint":true
+        , "video_model":false
+        , "use_aria":true
+        ,"use_pseudo":false
+        ,"use_rot":true
+        ,"coord": "aria" //"aria" for frame normalization, "global" for global coordinates
+        ,"future":true
+        ,"future_frames":30 // Future frames (modify if needed)
+      , "output":"skeleton" //"aria","skeleton"
+      }
+      , "test": {
+        "name": "test_dataset"            // just name
+        , "dataset_type": "egoexo"         // "amass" 
+        , "dataroot": "/home/jmk445/datasets/egodataset/dataset"  // path of testing dataset
+        , "dataloader_batch_size": 1     // batch size 1 | 16 | 32 | 48 | 64 | 128
+        , "num_input": 1                  // number of tracking devices  3 | 4
+        , "window_size": 80
+        , "fold": 2
+        , "single_joint":true
+        , "video_model":false
+        , "use_aria":true
+        ,"forecast_sec":0
+        , "split": "val"
+        ,"use_pseudo":false
+        ,"use_rot":true
+        ,"coord":"aria" //"aria" for frame normalization, "global" for global coordinates
+        ,"future":true
+        ,"future_frames":15 // Future frames (modify if needed)
+        , "output":"skeleton" //"aria","skeleton"
+        ,"pred_input":false
+        ,"test_stride":1                // every 5th window during training (5 samples x 50 DDIM steps per window); full val: main_test_forecast.py --test_stride 1
+        ,"min_past":10                    // fewest real past frames per window (window_size = no padding)
+        ,"min_future":1                   // fewest real future frames per window (future_frames = no padding)
+        ,"max_gap":15                     // frame-id jump (video frames, 30 fps) above which the sequence is cut; null = never
+        ,"frame_rate":30                  // video frame rate of the frame ids, for the time encoding
+        ,"fps":10                         // frame rate of the pose annotations, for the velocity error
+        ,"save_stride":10   
+    }
+    }
+  
+    , "netG": {
+        "net_type": "EgoCast_diffusion"   // models/network_diffusion.py
+        , "num_layer": 6
+        , "input_dim": 58                // 17*3 joints + 7 aria pose per frame
+        , "embed_dim": 256
+        , "nhead": 8
+        , "dropout": 0.1
+        , "init_type": "default"         // unused: the denoiser has its own adaLN-Zero initialization
+        , "init_bn_type": "uniform"
+        , "init_gain": 0.2
+        , "video_model": false
+        , "use_rot": true
+        // no "velocity" / "rel_input": the diffusion model already works relative to the anchor camera position
+        // (= jh rel_input), and has no velocity-output mode (velocity: true would crash, no netG.stabilizer)
+        , "diffusion_steps": 1000        // training noise levels (cosine schedule)
+        , "sampling_steps": 50           // DDIM steps at test time
+        , "ddim_eta": 0.0                // 0: deterministic DDIM given the initial noise
+        , "num_samples": 5               // forecasts per window -> best-of-5 MPJPE
+        , "data_scale": 1.0              // positions (relative to the anchor camera, meters) are divided by this
+        , "eval_point": "mean"           // MPJPE / best_G.pth on the mean of the samples ("sample": first sample)
+        , "sample_seed": 0               // same sampling noise at every evaluation
+      }
+    
+      , "train": {
+        "G_lossfn_type": "l1"               // "l1" preferred | "l2sum" | "l2" | "ssim"
+        , "G_lossfn_weight": 1.0            // default
+        , "vel_loss_weight": 10             // jh: L1 loss on joint velocities between consecutive future frames (on the denoised x_0)
+        , "E_decay": 0.999                 // EMA of the denoiser weights, used for sampling (saved as *_E.pth)
+    
+        , "G_optimizer_type": "adam"        // fixed, adam is enough
+        , "G_optimizer_lr": 1e-4           // learning rate
+        , "G_optimizer_clipgrad": null      // unused
+    
+        , "G_scheduler_type": "ReduceLROnPlateau"
+        , "G_scheduler_gamma": 0.5
+        , "G_scheduler_monitor": "val"
+        , "G_scheduler_patience": 2         // v1 used 5 and never cut the lr (longest run without a new best: 3 tests); 2 = cut after 3 tests (3k iters) without improvement
+        , "G_scheduler_min_lr": 1e-7
+    
+        , "G_regularizer_orthstep": null    // unused
+        , "G_regularizer_clipstep": null    // unused
+    
+        , "max_iter": 50000                   // stop training after N iterations (counter restarts at 0: v1 46k + v2 50k)
+        //, "resume_iter": 1000                // resume from models/<N>_G.pth; null = latest checkpoint
+    
+        , "checkpoint_test": 1000          // evaluate on val every N iterations
+        , "checkpoint_save": 5000             // for saving model
+        , "checkpoint_print": 100          // for print
+        , "G_param_strict":false
+        , "manual_seed": 1234
+      }
+    }
+    

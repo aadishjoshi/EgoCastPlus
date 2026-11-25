@@ -1,0 +1,25 @@
+export CUDA_VISIBLE_DEVICES=3,6,7
+number of GPUs is: 3
+LogHandlers setup!
+loading from root: /home/jmk445/datasets/egodataset/dataset
+Dataset lenght: 632
+Split: train
+No Manually: 0
+No camera: 0
+No camera list: []
+loading stage-1 predictions from: weights/stage1_preds/train_pred_best_G.json
+converting stage-1 predictions from coord [None] to [aria]
+Forecast takes: 632, anchors: 152127 (full: 53666, padded: 98461), takes without stage-1 predictions: 0
+Dataset [Dataset_EgoExo_forecast - train_dataset] is created.
+loading from root: /home/jmk445/datasets/egodataset/dataset
+Dataset lenght: 216
+Split: val
+No Manually: 0
+No camera: 0
+No camera list: []
+loading stage-1 predictions from: weights/stage1_preds/val_pred_best_G.json
+converting stage-1 predictions from coord [None] to [aria]
+Forecast takes: 214, anchors: 36041 (full: 9491, padded: 26550), takes without stage-1 predictions: 0
+Dataset [Dataset_EgoExo_forecast - test_dataset] is created.
+Training model [ModelEgoCastDiffusion] is created.
+Copying model for E ...
