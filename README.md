@@ -149,7 +149,7 @@ Each training sample uses `window_size` past frames of [predicted skeleton (17×
 | `test_stride` (test only) | evaluate a forecast window ending at every `test_stride`-th frame |
 | `fps` (test only) | frame rate of the pose annotations (10 for EgoExo-4D), used for the velocity error |
 
-Takes with fewer than `window_size + future_frames` annotated frames are skipped.
+By default, takes with fewer than `window_size + future_frames` annotated frames are skipped. To keep them with padding, see [NEW Addition](#new-addition-padded-windows-time-gaps-and-sequence-options).
 
 ### Validation
 
@@ -196,6 +196,98 @@ The best checkpoint is saved as `models/best_G.pth`.
      - that window's MPJPE vs horizon.
 
    Selection flags are the same as in `visualize_results.py` (`--takes`, `--num_takes`, `--select`, `--stride`, `--max_windows`, `--workers`).
+
+## NEW Addition: padded windows, time gaps and sequence options
+
+These changes are on branch `aj_extentions1`. They are all opt-in: with the new keys left out, the forecaster, the dataset, the losses and the metrics behave exactly as before, and existing checkpoints still load.
+
+### Why
+
+With the original setup, the forecaster can only use a window when it has `window_size` past frames and `future_frames` future frames:
+- **Short takes are dropped.** At `window_size: 80` and `future_frames: 15`, 35 of the 216 val takes have fewer than 95 annotated frames and are never used. The first 79 frames of every kept take can't be an anchor either.
+- **Windows can span large time gaps.** A window is 80 consecutive *annotated* frames, not 80 consecutive video frames. Where annotations are missing, one window can stitch together motion from moments up to ~10 minutes apart, and the model treats it as continuous.
+- **The forecaster had no positional encoding**, and it reduced the sequence by flattening all tokens and average-pooling them into 256 values.
+
+### What changed
+
+| File | Change |
+|---|---|
+| `data/dataset_egoexo.py` (`Dataset_EgoExo_forecast`) | Windows with fewer real frames are padded: the past is left-padded, the future right-padded. Sequences are cut at large frame-id gaps. Each sample also returns `past_mask`, `future_mask`, `dt` and `full`. |
+| `models/network_future.py` | Optional positional encoding (window index and/or time to the anchor), new pooling modes, and a learned pad embedding with an attention padding mask. |
+| `models/model_egocast.py` (`ModelEgoCastForecast`) | Passes the masks and frame times to the network. The camera position and rotation losses ignore padded future frames (unchanged value when nothing is padded). |
+| `utils/utils_forecast.py` | The camera-position error ignores padded frames. MPJPE and the baseline are also reported for full and padded windows separately. Only full windows are saved for `visualize_forecast.py`. |
+| `utils/utils_stage1.py` | `stage1.preds_dir` reuses the current-frame predictions cached by another run instead of exporting them again. |
+| `options/aj_experiments/train_egocast_forecasting_pad.json` | Example config with everything enabled. |
+
+### Training with padding
+
+```bash
+python main_train_egocast.py -opt options/aj_experiments/train_egocast_forecasting_pad.json
+python main_test_forecast.py -opt options/aj_experiments/train_egocast_forecasting_pad.json
+```
+
+This config writes to `results/results_EgoCast_15Frames_pad`, so it doesn't overwrite the original run. It reads the current-frame predictions from `stage1.preds_dir`, so nothing has to be exported again.
+
+### New options
+
+**Dataset** (under `datasets.train` / `datasets.test`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `min_past` | `window_size` | Fewest real past frames (including the anchor) a window needs. Shorter pasts are left-padded. |
+| `min_future` | `future_frames` | Fewest real future frames a window needs. Shorter futures are right-padded with `visible = 0`. |
+| `max_gap` | `null` (never cut) | Largest jump between consecutive frame ids, in video frames, that still counts as continuous. Past frames before a larger jump and future frames after one are treated as padding. Annotations are every 3 video frames, so `15` allows up to 4 missing poses. |
+| `frame_rate` | `30` | Video frame rate of the frame ids, used to compute `dt`. |
+
+**Network** (under `netG`):
+
+| Key | Default | Values |
+|---|---|---|
+| `pos_encoding` | `"none"` | `"none"`, `"learned"` (learned embedding per window index), `"time"` (sinusoidal encoding of each frame's time before the anchor, then a linear layer), `"learned+time"` |
+| `pooling` | `"flatten"` | `"flatten"` (original: flatten all tokens + `AdaptiveAvgPool1d`), `"last"` (anchor token), `"mean"` (mean over real frames), `"cls"` (learned summary token) |
+| `use_mask` | `false` | `true`: padded past frames get a learned pad embedding and are ignored by attention |
+| `time_scale` | `10` | Multiplies `dt` (seconds) before the time encoding; `10` means units of pose frames at 10 fps |
+
+**Current-frame predictions** (under `stage1`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `preds_dir` | `<path.root>/<task>/stage1_preds` | Folder of cached current-frame predictions to read, or to write if they are missing. |
+
+### New sample fields
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `past_mask` | window | 1 for real past frames, 0 for padding |
+| `dt` | window | time of each past frame relative to the anchor, in seconds (≤ 0; 0 on padding) |
+| `future_mask` | future | 1 for real future frames, 0 for padding |
+| `full` | bool | every past and future frame is real |
+
+Padded `cond`, `gt` and `aria` rows are zeros, and padded future frames have `visible = 0`.
+
+### Validation output
+
+In addition to the existing metrics, the log and TensorBoard report:
+- `full windows: N, MPJPE, baseline MPJPE`, plus TensorBoard `val/MPJPE_full_cm` and `val/baseline_MPJPE_full_cm`;
+- `padded windows: N, MPJPE, baseline MPJPE`, plus TensorBoard `val/MPJPE_padded_cm` and `val/baseline_MPJPE_padded_cm`.
+
+The overall `MPJPE` (used to pick `best_G.pth`) covers all windows. The saved forecasts JSON records `min_past`, `min_future` and `max_gap` in its `meta`.
+
+### Val set sizes
+
+| Settings | Takes | Windows (full / padded) |
+|---|---|---|
+| Original (no new keys) | 181 | 20,588 (20,588 / 0) |
+| `min_past: 10`, `min_future: 1`, `max_gap: 15` | 214 | 36,041 (9,491 / 26,550) |
+
+### Things to know
+
+- **Results aren't directly comparable with the original run.** With `max_gap: 15`, only 9,491 of the original 20,588 val windows are still full; the other ~11k crossed a gap of more than 0.5 s. To compare with old numbers, evaluate the old checkpoint with the original config.
+- **The learned pad embedding only matters with `pooling: "flatten"`.** With the attention mask on and `last`, `mean` or `cls` pooling, nothing reads the padded positions, so the pad embedding gets no gradient. It's harmless either way.
+- **Padding adds samples, not information.** Windows with few real past frames have less context, so look at the full and padded errors separately.
+- **Training still draws one random anchor per take per epoch**, so short takes are sampled as often as long ones.
+- `visualize_forecast.py` only receives full windows, because it slices complete windows out of the take.
+
 ## Citations
 
 If you find EgoCast useful for your work please cite:
