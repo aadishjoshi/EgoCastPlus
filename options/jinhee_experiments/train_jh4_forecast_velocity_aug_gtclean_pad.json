@@ -70,7 +70,7 @@
       ,"min_future":1
       ,"max_gap":15
       ,"frame_rate":30      
-      ,"test_stride":5                  // evaluate a window ending at every test_stride-th frame
+      ,"test_stride":1                  // evaluate a window ending at every test_stride-th frame
       ,"fps":10                         // frame rate of the pose annotations, for the velocity error
       ,"save_stride":10                 // save the forecasts of every save_stride-th window for visualize_forecast.py (null: don't save)
     }
@@ -100,7 +100,7 @@
     , "G_lossfn_weight": 1.0            // default
 
     , "G_optimizer_type": "adam"        // fixed, adam is enough
-    , "G_optimizer_lr": 1e-4           // learning rate
+    , "G_optimizer_lr": 2.5e-5           // learning rate
     , "G_optimizer_clipgrad": null      // unused
 
     , "G_scheduler_type": "ReduceLROnPlateau" // "MultiStepLR" is enough  // scaled for M1 Pro run (~25 iters/epoch)
@@ -112,7 +112,7 @@
     , "G_regularizer_orthstep": null    // unused
     , "G_regularizer_clipstep": null    // unused
 
-    , "max_iter": 50000                   // stop training after N iterations (~1 epoch on 822 samples @ bs 4)
+    , "max_iter": 100000                   // stop training after N iterations (~1 epoch on 822 samples @ bs 4)
     //, "resume_iter": 1000                // resume from models/<N>_G.pth; null = latest checkpoint
 
     , "checkpoint_test": 1000          // evaluate on val once, at max_iter
