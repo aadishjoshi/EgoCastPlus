@@ -1,0 +1,137 @@
+{
+  "task": "EgoExo"  //  root/task/videos-models-options
+  , "model": "egocast_forecast" // stage 2: forecasting from stage-1 predictions
+  , "gpu_ids": [0] //
+
+  , "merge_bn": false               // merge BN
+  , "merge_bn_startpoint": 45000  // merge BN after N iterations
+
+  , "path": {
+    "root": "results/jh4_forecast_velocity_aug_gtclean_pad"         // "results"
+    , "pretrained_netG":null  // forecasting model to start from (null = from scratch)
+  }
+  , "stage1": {
+    "root": "weights/new_baseline"
+    , "checkpoint": "best_G.pth"
+    , "preds_dir": "results/jh3_forecast_velocity_aug_gtclean/EgoExo/stage1_preds"
+}
+  , "support_dir": "support_data/"
+  ,"wandb_mode":"disabled" //online, disabled
+  ,"wandb_name":"results_forecasting_15frames"
+  , "datasets": {
+    "train": {
+      "name": "train_dataset"           // just name
+      , "dataset_type": "egoexo_forecast"
+      , "dataroot": "C:/Users/wlsgm/Desktop/UTSA/projects/CS5243_Project/dataset" // path of training dataset
+      , "split": "train"
+      , "dataloader_shuffle": true
+      , "dataloader_num_workers": 0
+      , "dataloader_batch_size": 8     // batch size 1 | 16 | 32 | 48 | 64 | 128 | 256
+      , "num_input": 1
+      , "window_size": 80               // past frames seen by the forecaster
+      , "fold": 1
+      , "single_joint":true
+      , "video_model":false
+      , "use_aria":true
+      ,"use_pseudo":false
+      ,"use_rot":true
+      ,"coord": "aria"                  // "aria": first-frame camera coordinates, "global", null: per-frame camera; stage-1 predictions are converted to it
+      ,"future_frames":15               // number of future frames to forecast
+      ,"output":"skeleton"
+      ,"pred_input":true                // true: stage-1 skeletons as input, false: ground truth skeletons
+      ,"min_past":10
+      ,"min_future":1
+      ,"max_gap":15
+      ,"frame_rate":30      
+      ,"gt_clean":true                  // clean noisy GT (utils/utils_gt_clean.py): outlier masking + two-sided smoothing; test stays raw
+      ,"aug_rot":true                   // jh: random rotation about the vertical axis (train only)
+      ,"aug_noise":0.02                 // jh: Gaussian noise [m] on the past stage-1 skeletons (train only)
+      ,"norm":true                      // add the loss on skeletons relative to the camera position
+    }
+    , "test": {
+      "name": "test_dataset"            // just name
+      , "dataset_type": "egoexo_forecast"
+      , "dataroot": "C:/Users/wlsgm/Desktop/UTSA/projects/CS5243_Project/dataset"  // path of testing dataset
+      , "dataloader_batch_size": 64     // one sample = one forecast window
+      , "num_input": 1                  // number of tracking devices  3 | 4
+      , "window_size": 80
+      , "fold": 2
+      , "single_joint":true
+      , "video_model":false
+      , "use_aria":true
+      , "split": "val"
+      ,"use_pseudo":false
+      ,"use_rot":true
+      ,"coord": "aria"
+      ,"future_frames":15
+      ,"output":"skeleton"
+      ,"pred_input":true
+      ,"min_past":10
+      ,"min_future":1
+      ,"max_gap":15
+      ,"frame_rate":30      
+      ,"test_stride":5                  // evaluate a window ending at every test_stride-th frame
+      ,"fps":10                         // frame rate of the pose annotations, for the velocity error
+      ,"save_stride":10                 // save the forecasts of every save_stride-th window for visualize_forecast.py (null: don't save)
+    }
+  }
+
+  , "netG": {
+    "net_type": "EgoCast_future" 
+    , "num_layer": 3 
+    , "input_dim": 58        // 3 if only position. 7 if rotation is included, 58 for 17*3+7
+    , "output_dim": 132       // ouput channel number   #132
+    , "embed_dim": 256          // channel number of linear embedding for transformer
+    , "nhead": 8          // 
+    , "init_type": "kaiming_normal"         // "orthogonal" | "normal" | "uniform" | "xavier_normal" | "xavier_uniform" | "kaiming_normal" | "kaiming_uniform"
+    , "init_bn_type": "uniform"         // "uniform" | "constant"
+    , "init_gain": 0.2
+    , "video_model":false
+    , "use_rot": true
+    , "velocity": true      // jh: input relative to the last camera position + velocity output integrated from the last pose
+    , "pos_encoding": "learned+time"
+    , "pooling": "last"
+    , "use_mask": true
+    , "time_scale": 10
+  }
+
+  , "train": {
+    "G_lossfn_type": "l1"               // "l1" preferred | "l2sum" | "l2" | "ssim" 
+    , "G_lossfn_weight": 1.0            // default
+
+    , "G_optimizer_type": "adam"        // fixed, adam is enough
+    , "G_optimizer_lr": 1e-4           // learning rate
+    , "G_optimizer_clipgrad": null      // unused
+
+    , "G_scheduler_type": "ReduceLROnPlateau" // "MultiStepLR" is enough  // scaled for M1 Pro run (~25 iters/epoch)
+    , "G_scheduler_gamma": 0.5
+    , "G_scheduler_monitor": "val"
+    , "G_scheduler_patience": 5
+     , "G_scheduler_min_lr": 1e-7
+
+    , "G_regularizer_orthstep": null    // unused
+    , "G_regularizer_clipstep": null    // unused
+
+    , "max_iter": 50000                   // stop training after N iterations (~1 epoch on 822 samples @ bs 4)
+    //, "resume_iter": 1000                // resume from models/<N>_G.pth; null = latest checkpoint
+
+    , "checkpoint_test": 1000          // evaluate on val once, at max_iter
+    , "checkpoint_save": 5000             // for saving model (~470 MB per checkpoint)
+    , "checkpoint_print": 100          // for print
+    , "G_param_strict":false
+    , "manual_seed": 1234  
+
+
+    // , "G_scheduler_type": "MultiStepLR" // "MultiStepLR" is enough
+    // , "G_scheduler_milestones": [60000, 120000, 180000, 240000, 300000, 360000]
+    // , "G_scheduler_gamma": 0.5
+
+    // , "G_regularizer_orthstep": null    // unused
+    // , "G_regularizer_clipstep": null    // unused
+
+    // , "checkpoint_test": 100000       // for testing
+    // , "checkpoint_save": 10000           // for saving model
+    // , "checkpoint_print": 500          // for print
+    // , "G_param_strict":false
+  }
+}
