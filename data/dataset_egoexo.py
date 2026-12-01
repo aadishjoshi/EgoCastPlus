@@ -19,6 +19,7 @@ import matplotlib.pyplot as plt
 import joblib
 #from mpi4py import MPI
 from scipy.spatial.transform import Rotation as R
+from utils.utils_gt_clean import gt_clean_config, clean_annotation, summarize_stats
 
 # seeding is done in the training script from opt['train']['manual_seed']
 
@@ -60,6 +61,9 @@ def my_collate(batch):
         'activity': activities}
 
 class Dataset_EgoExo_images(Dataset):
+    """Stage-1 dataset. With opt['depth_model'] it also returns 'depth': window x 1 x 224 x 224 depth maps
+    precomputed by precompute_depth.py into <dataroot>/<depth_folder>/<take_uid>/<frame>.png
+    (default depth_folder: image_takes/aria_214_depth)."""
     def __init__(self, opt, root="dataset", slice_window=21,
                 image_folder="image_takes/aria_214", use_pseudo=False):
         super(Dataset_EgoExo_images,self).__init__()
@@ -72,9 +76,14 @@ class Dataset_EgoExo_images(Dataset):
         self.use_rot = opt["use_rot"]
         self.coord = opt["coord"]
         self.slice_window =  slice_window
+        # optional cleaning of the GT annotations (utils/utils_gt_clean.py), before any coordinate change
+        self.gt_clean = gt_clean_config(opt.get('gt_clean'))
+        self.gt_clean_stats = []
         # load sequences paths
         
         self.image_folder = self.root+'/'+ image_folder
+        self.depth_model = bool(opt.get('depth_model'))
+        self.depth_folder = os.path.join(self.root, opt.get('depth_folder') or image_folder + '_depth')
         
         manually_annotated_takes = sorted(os.listdir(os.path.join(self.root_poses,"annotation")))
         manually_annotated_takes = [take.split(".")[0] for take in manually_annotated_takes]
@@ -85,6 +94,11 @@ class Dataset_EgoExo_images(Dataset):
             video_takes = set(os.listdir(self.image_folder))  # Use a set for O(1) lookups
 
             manually_annotated_takes = [take for take in manually_annotated_takes if take in video_takes]
+        if self.depth_model:
+            if not os.path.isdir(self.depth_folder):
+                raise FileNotFoundError('depth folder [{}] not found: run precompute_depth.py first'.format(self.depth_folder))
+            depth_takes = set(os.listdir(self.depth_folder))
+            manually_annotated_takes = [take for take in manually_annotated_takes if take in depth_takes]
 
         
         if self.use_pseudo:
@@ -149,15 +163,23 @@ class Dataset_EgoExo_images(Dataset):
         new_pose = {}
         for pose in self.poses:
             #if(len(self.poses[pose]))>self.slice_window+2:
-            new_pose[pose] = self.poses[pose]
+            if self.poses[pose]:  # empty: dropped by gt_clean
+                new_pose[pose] = self.poses[pose]
         self.poses = new_pose
+        if self.gt_clean:
+            print('[{}] {}'.format(self.split, summarize_stats(self.gt_clean_stats)))
 
-        #Keep only frames with an extracted image; drop takes whose folders are empty or too short.
-        if opt['video_model']:
+        #Keep only frames with an extracted image (and depth map); drop takes whose folders are empty or too short.
+        if opt['video_model'] or self.depth_model:
             min_frames = self.slice_window + 1 if self.split == "train" else 1
             dropped = 0
             for take_uid in list(self.poses.keys()):
-                available = {f[:-4] for f in os.listdir(os.path.join(self.image_folder, take_uid)) if f.endswith(".png")}
+                available = None
+                folders = ([self.image_folder] if opt['video_model'] else []) + ([self.depth_folder] if self.depth_model else [])
+                for folder in folders:
+                    take_dir = os.path.join(folder, take_uid)
+                    frames_ = {f[:-4] for f in os.listdir(take_dir) if f.endswith(".png")} if os.path.isdir(take_dir) else set()
+                    available = frames_ if available is None else available & frames_
                 frames = {k: v for k, v in self.poses[take_uid].items() if k in available}
                 if len(frames) < min_frames:
                     del self.poses[take_uid]
@@ -188,6 +210,11 @@ class Dataset_EgoExo_images(Dataset):
         print('No camera list: {}'.format(no_cam_list))
 
     def translate_poses(self, anno, cams, coord,use_rot=False):
+        if self.gt_clean:  # raw annotations are in world coordinates here; a dropped take comes back empty
+            anno, stats = clean_annotation(anno, self.gt_clean)
+            self.gt_clean_stats.append(stats)
+            if anno is None:
+                return {}, {}
         trajectory = {}
         to_remove = []
         for key in cams.keys():
@@ -276,6 +303,7 @@ class Dataset_EgoExo_images(Dataset):
         else:
             frames_window = capture_frames
         images_window = []
+        depth_window = []
         skeletons_window = []
         flags_window = []
         t_window = []
@@ -297,6 +325,8 @@ class Dataset_EgoExo_images(Dataset):
                 if self.image_transforms is not None:
                     image =  self.image_transforms(image)
                 images_window.append(image)
+            if self.depth_model:
+                depth_window.append(self.load_depth(take_uid, frame))
     
         skeletons_window =  torch.Tensor(np.array(skeletons_window))
         flags_window =  torch.Tensor(np.array(flags_window))
@@ -314,8 +344,9 @@ class Dataset_EgoExo_images(Dataset):
         task = torch.tensor(self.takes_metadata[take_uid]['task_id'])
         take_name = self.takes_metadata[take_uid]['root_dir']
         
+        extra = {'depth': torch.stack(depth_window)} if self.depth_model else {}
         if not self.video_model:
-            return {'cond': condition, 
+            return {**extra, 'cond': condition, 
                     'gt': skeletons_window,
                     'visible': flags_window,
                     't': frames_window,#t_window,
@@ -326,7 +357,7 @@ class Dataset_EgoExo_images(Dataset):
                     'take_name':take_name,
                     'take_uid':take_uid}
         else:
-            return {'image':images_window,
+            return {**extra, 'image':images_window,
                     'cond': condition, 
                     'gt': skeletons_window,
                     'visible': flags_window,
@@ -338,6 +369,15 @@ class Dataset_EgoExo_images(Dataset):
                     'take_name':take_name,
                     'take_uid':take_uid}
     
+    def load_depth(self, take_uid, frame):
+        """1 x 224 x 224 depth map: 16-bit png of the per-frame normalized relative inverse depth
+        (Depth-Anything-V2, 1 = near), standardized to about zero mean / unit variance."""
+        depth = np.array(Image.open(os.path.join(self.depth_folder, take_uid, f"{frame}.png")), dtype=np.float32) / 65535.0
+        depth = torch.from_numpy(depth)[None]
+        if depth.shape[-2:] != (224, 224):
+            depth = torch.nn.functional.interpolate(depth[None], size=(224, 224), mode='bilinear', align_corners=False)[0]
+        return (depth - 0.5) / 0.25
+
     def __len__(self):
         return len(self.poses)
 
@@ -361,6 +401,10 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
       frame_rate:  video frame rate of the frame ids, for dt (default 30).
     Every window also returns dt (window), the time of each past frame relative to the anchor in seconds,
     and full (bool): all window + future frames are real.
+
+    stage1_uncertainty: also return 'conf' (window x 17), the per-joint Laplace log-scale log b of the
+                   stage-1 predictions (zero on padding). Needs pred_input and a stage-1 model trained
+                   with netG.uncertainty (its exported predictions hold "log_b").
     """
     def __init__(self, opt):
         self.window = opt['window_size']
@@ -374,6 +418,9 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
         self.first_frames = {}
         super(Dataset_EgoExo_forecast, self).__init__(opt, slice_window=self.window + self.future)
         self.pred_input = opt['pred_input']
+        self.stage1_uncertainty = bool(opt.get('stage1_uncertainty'))
+        if self.stage1_uncertainty and not self.pred_input:
+            raise ValueError('stage1_uncertainty needs pred_input: true (ground-truth inputs have no stage-1 uncertainty)')
         self.stage1_coord = opt.get('stage1_coord', self.coord)
         preds = None
         if self.pred_input:
@@ -393,6 +440,9 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                     continue
                 body = preds[take_uid]['body']
                 frames = [f for f in frames if f in body]
+                if self.stage1_uncertainty and 'log_b' not in preds[take_uid]:
+                    raise KeyError('stage1_uncertainty: no "log_b" in [{}]. Was stage 1 trained with netG.uncertainty? '
+                                   'If so, the cached predictions are stale: delete the file to re-export.'.format(opt['stage1_pred']))
             if len(frames) < self.min_past + self.min_future:
                 continue
             skeletons, flags = zip(*[self.parse_skeleton(pose[f][0]["annotation3D"]) for f in frames])
@@ -403,6 +453,10 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                 'visible': torch.Tensor(np.array(flags)),
                 'aria': torch.Tensor(np.array([self.trajectories[take_uid][f] for f in frames])),
                 'skel_in': torch.Tensor(self.to_coord(take_uid, frames, np.array([body[f] for f in frames]))) if preds is not None else skeletons}
+            if self.stage1_uncertainty:
+                # one isotropic scale per joint: unchanged by the coordinate conversion
+                log_b = preds[take_uid]['log_b']
+                self.takes[take_uid]['log_b'] = torch.Tensor(np.array([log_b[f] for f in frames]))
         del preds
 
         # valid anchors (index of the last observed frame) of every take
@@ -492,13 +546,20 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
         dt[self.window - n_past:] = torch.from_numpy(
             (take['frame_ids'][past] - take['frame_ids'][anchor]) / self.frame_rate).float()
 
+        extra = {}
+        if self.stage1_uncertainty:
+            conf = torch.zeros(self.window, 17)
+            conf[self.window - n_past:] = take['log_b'][past]
+            extra['conf'] = conf
+
         def pad_future(x):
             out = x.new_zeros((self.future,) + tuple(x.shape[1:]))
             out[:n_future] = x[future]
             return out
         future_mask = torch.zeros(self.future)
         future_mask[:n_future] = 1
-        return {'cond': condition,
+        return {**extra,
+                'cond': condition,
                 'past_mask': past_mask,
                 'dt': dt,
                 'gt': pad_future(take['gt']),
@@ -532,6 +593,9 @@ class Dataset_EgoExo_images_multi(Dataset):
         self.use_rot = opt["use_rot"]
         self.coord = opt["coord"]
         self.slice_window =  slice_window
+        # optional cleaning of the GT annotations (utils/utils_gt_clean.py), before any coordinate change
+        self.gt_clean = gt_clean_config(opt.get('gt_clean'))
+        self.gt_clean_stats = []
         # load sequences paths
         
         self.image_folder = self.root+'/'+image_folder
@@ -615,8 +679,11 @@ class Dataset_EgoExo_images_multi(Dataset):
         new_pose = {}
         for pose in self.poses:
             #if(len(self.poses[pose]))>self.slice_window+2:
-            new_pose[pose] = self.poses[pose]
+            if self.poses[pose]:  # empty: dropped by gt_clean
+                new_pose[pose] = self.poses[pose]
         self.poses = new_pose
+        if self.gt_clean:
+            print('[{}] {}'.format(self.split, summarize_stats(self.gt_clean_stats)))
         self.joint_idxs = [i for i in range(17)] # 17 keypoints in total
         #self.joint_names = ['left-wrist', 'left-eye', 'nose', 'right-elbow', 'left-ear', 'left-shoulder', 'right-hip', 'right-ear', 'left-knee', 'left-hip', 'right-wrist', 'right-ankle', 'right-eye', 'left-elbow', 'left-ankle', 'right-shoulder', 'right-knee']
         self.joint_names = ['nose','left-eye','right-eye','left-ear','right-ear','left-shoulder','right-shoulder','left-elbow','right-elbow','left-wrist','right-wrist','left-hip','right-hip','left-knee','right-knee','left-ankle','right-ankle']
@@ -636,6 +703,11 @@ class Dataset_EgoExo_images_multi(Dataset):
         print('No camera list: {}'.format(no_cam_list))
 
     def translate_poses(self, anno, cams, coord,use_rot=False):
+        if self.gt_clean:  # raw annotations are in world coordinates here; a dropped take comes back empty
+            anno, stats = clean_annotation(anno, self.gt_clean)
+            self.gt_clean_stats.append(stats)
+            if anno is None:
+                return {}, {}
         trajectory = {}
         to_remove = []
         for key in cams.keys():

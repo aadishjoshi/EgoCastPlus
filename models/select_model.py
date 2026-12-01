@@ -85,7 +85,9 @@ def define_G(opt):
                    num_layer=opt_net['num_layer'],
                    embed_dim=opt_net['embed_dim'],
                    nhead=opt_net['nhead'],
-                   opt=opt)
+                   opt=opt,
+                   # stage-1 per-joint log b as extra per-frame conditioning
+                   cond_dim=17 if opt['datasets']['train'].get('stage1_uncertainty') else 0)
     else:
         raise NotImplementedError('netG [{:s}] is not found.'.format(net_type))
 
@@ -98,6 +100,8 @@ def define_G(opt):
                      init_type=opt_net['init_type'],
                      init_bn_type=opt_net['init_bn_type'],
                      gain=opt_net['init_gain'])
+        if hasattr(netG, 'after_init'):
+            netG.after_init()
 
     return netG
 

@@ -183,6 +183,90 @@ frame (`input_dim: 75`), so the forecaster can down-weight noisy joints.
 
 ---
 
+## 5b. Implemented: stage-1 uncertainty + depth branch (all opt-in)
+
+Every new switch defaults to off, so the old configs and checkpoints behave exactly as before.
+Verified: the baseline `best_G.pth` reproduces its cached val predictions bit-for-bit.
+
+**Stage 1** (`models/network.py:EgoCast`, `ModelEgoCast`), `netG` keys:
+| key | values | effect |
+|---|---|---|
+| `uncertainty` | false / true | `uncertainty_head` → per-joint `log b` (17), appended to the output; loss = Laplace NLL `\|e\|₁/b + 3 log b` |
+| `depth_model` | false / true | `DepthEncoder`: ResNet-18 (ImageNet, 1-ch conv1) per frame → temporal transformer → 256-d |
+| `depth_dim` | 256 | depth embedding size |
+| `fusion` | `concat` / `transformer` | concat motion(256)+rgb(768)+depth → MLP (original), or `TokenFusion` (1 token per modality + fusion token) |
+| `fusion_layers` | 2 | TokenFusion depth |
+
+- `train.uncertainty_warmup` (iters): L1 trains the pose, and only `b` learns from the NLL (pose detached); after that it's the full NLL.
+- `b` is in meters and calibrated when `b` ≈ the mean absolute per-coordinate error. Val logs mean b, NLL, Pearson/Spearman(b, |err|)
+  and 5-bin calibration (`UncertaintyCalibration` in `utils/utils_stage1.py`); TensorBoard: `val/mean_b_cm`, `val/uncertainty_spearman`.
+- Depth maps are precomputed once with `precompute_depth.py` (Depth-Anything-V2-Small, 224², uint16 png, per-frame
+  min-max inverse depth) into `<dataroot>/image_takes/aria_214_depth/` (~14 GB for all 227k frames).
+  The dataset key `depth_folder` overrides that location; `depth_model` is propagated from `netG` to the egoexo datasets.
+- Starting from a baseline checkpoint works (non-strict load: new modules init fresh; the stabilizer is reused only if its shape matches).
+
+**Stage 2**: the stage-1 export adds `"log_b": {frame: 17}` to `{split}_pred_*.json`. Dataset key `stage1_uncertainty: true`
+returns `conf` (window × 17, zero on padding). `model.L` stays 58-dim (metrics, baseline and diffusion normalization unchanged).
+- `EgoCast_future`: input = `[L, conf]` → `input_dim: 75` (checked at start-up).
+- `EgoCast_diffusion`: `conf` is extra per-frame conditioning of the denoiser (`cond_dim` 17, zeros on future frames); `input_dim` stays 58.
+- A cache without `log_b` raises an error telling you to delete it (stale-cache guard).
+
+**Configs**: `options/aj_experiments/train_egocast_video_depth_unc.json` (stage 1),
+`train_egocast_forecasting_unc.json`, `train_egocast_diffusion_unc.json` (stage 2 on top of it).
+All three also set `gt_clean: true` in their train block (§13). The stage-1 config uses the VideoMAE V2-S RGB
+backbone (`video_backbone: "videomae_v2_s"`, §14), not EgoVLP.
+
+### How to run
+
+Run from the repo root in the `egocast` conda env (`transformers` is needed only by step 1).
+`gpu_ids` in each option json selects the GPUs (it sets `CUDA_VISIBLE_DEVICES`).
+
+**1. Precompute depth maps (once, ~14 GB, ~5–10 min on 4 GPUs)**
+```bash
+R=/home/jmk445/datasets/egodataset/dataset
+for i in 0 1 2 3; do
+  python precompute_depth.py --dataroot $R --gpu $i --shard $i --num_shards 4 > depth_$i.log 2>&1 &
+done; wait
+```
+- Output goes to `$R/image_takes/aria_214_depth/<take>/<frame>.png`. Use `--out_folder` for another location
+  (absolute path, or relative to `--dataroot`), then set `depth_folder` to the same path in both dataset blocks.
+- The script is resumable: rerunning it skips frames that already exist. `--takes <uid> ...` limits it to some takes.
+- Check one output: `python -c "from PIL import Image; import numpy as np; a=np.array(Image.open('<png>')); print(a.shape, a.dtype, a.min(), a.max())"`
+  should give `(224, 224) uint16`, with values spanning roughly 0–65535.
+
+**2. Train stage 1 (RGB + depth + headset, Laplace-NLL uncertainty)**
+```bash
+python main_train_egocast.py -opt options/aj_experiments/train_egocast_video_depth_unc.json
+```
+- Results: `results/EgoCast_Video_Depth_Unc/EgoCast/` (`models/best_G.pth`, `train.log`, `tensorboard/`).
+- The test block must keep `dataloader_batch_size: 1`: stage-1 val returns whole takes of different lengths
+  (default collate can't stack them), and the val loop indexes `[0]` into the batch.
+- Start-up should print `Loading model for video [model_zoo/vit_s_k710_dl_from_giant.pth] (videomae_v2_s)` and a
+  `[train] gt_clean: ...` summary line.
+- Watch in the log or TensorBoard: `MPJPE`, `nll_loss`, `mean_b_cm`, and the val `uncertainty:` / `calibration` lines.
+  The Spearman correlation should rise well above 0, and in each calibration bin mean b should be close to mean |err|.
+- Ablations (edit `netG`): `uncertainty: false` gives the original L1 loss; `depth_model: false` drops the depth branch;
+  `fusion: "concat"` uses the original MLP fusion; `video_backbone: "spacetimetransformer"` goes back to EgoVLP.
+  Remove `gt_clean` from the train block to train on raw labels. To fine-tune from the baseline, set `path.pretrained_netG` to its
+  `best_G.pth` (new modules start fresh).
+- Evaluate a checkpoint on its own: copy the json, set `path.pretrained_netG` to the checkpoint, then
+  `python main_test_egocast.py -opt <json>` (it also logs calibration).
+
+**3. Train stage 2 on top of it** (exports the stage-1 predictions with `log_b` on the first run)
+```bash
+python main_train_egocast.py -opt options/aj_experiments/train_egocast_forecasting_unc.json   # deterministic, input_dim 75
+python main_train_egocast.py -opt options/aj_experiments/train_egocast_diffusion_unc.json     # diffusion, log b as conditioning
+```
+- `stage1.root` must point to the stage-1 run folder, i.e. the one containing `options/train_*.json` and `models/`.
+- Both runs share the predictions cached in `<path.root>/EgoExo/stage1_preds/`. To reuse one run's cache in the other,
+  set `stage1.preds_dir`. **After retraining stage 1, delete the cache**: it is keyed only by checkpoint name.
+- Stage 2 without uncertainty: remove `stage1_uncertainty` (or set it to false) in both dataset blocks and set
+  `input_dim: 58` for `EgoCast_future`.
+- Evaluate a checkpoint: `python main_test_forecast.py -opt <test json>`. The test json needs the same
+  `stage1_uncertainty`, `input_dim` and `stage1` settings as training.
+
+---
+
 ## 6. Stage-1 prediction file: `stage1_preds/val_pred_best_G.json`
 
 ### What `stage1_preds` is
@@ -547,7 +631,7 @@ joints still come from ≥ 3 views → not usable as a filter on its own.
 Stage 1 was trained on the same annotation folder (train split), so the label noise likely affects both stages.
 
 ### Discussion: ETS smoothing vs alternatives
-Goal chosen: **a cleaner training signal, with a two-sided smoother.** Nothing implemented yet.
+Goal chosen: **a cleaner training signal, with a two-sided smoother.** Implemented in §13 (`utils/utils_gt_clean.py`, `gt_clean` option).
 
 Why plain ETS (exponential smoothing) is a weak fit:
 - The noise is **gross outliers** (metre-scale spikes, likely L/R swaps), not Gaussian jitter. A linear smoother
@@ -575,6 +659,188 @@ saved windows); beating Holt would be more convincing.
 
 ---
 
+## 13. GT cleaning for training: `utils/utils_gt_clean.py` (branch `aj_extentions3`, ported to `aj_extentions5`)
+
+Implements the plan from §12: a **cleaner training signal with a two-sided smoother**, in one standalone module
+used by **both stage 1 and stage 2**. Off unless a dataset block sets `gt_clean`; enabled for the **train** split
+only, val/test stay on raw labels so metrics remain comparable.
+
+### Pipeline (per take, raw annotations in world coordinates)
+1. **Segments:** a frame-ID jump > `max_gap` (15 video frames) starts a new segment; nothing is filled or
+   smoothed across it.
+2. **Detect outlier joints:**
+   - *Temporal (Hampel):* distance to the joint's centred rolling median (7 frames) >
+     max(0.2 m, 4 × 1.4826 × rolling MAD).
+   - *Torso anchor:* distance to the torso centre (median of shoulders + hips) off the take's median for that
+     joint by > max(0.5 m, 50 %). Catches joints that stay wrong for many frames — the rolling median follows
+     them, so the temporal check misses them.
+   - *Bone length:* a bone off the take's median length by > max(8 cm, 40 %), unless a torso-anchor outlier
+     explains it. Blamed on a joint whose bones (≥ 2) are all off, otherwise on the endpoint with the larger
+     temporal residual.
+3. **Mask:** outlier joints become unannotated (`visible = 0`); frames with > 6 outliers are masked entirely;
+   takes where > 50 % of frames have an outlier are **dropped**.
+4. **Fill:** masked joints are linearly interpolated over gaps ≤ 3 frames (only where they were annotated).
+5. **Recheck:** bones still off after masking + filling (blame went to the wrong endpoint, or a fill landed next
+   to an undetected outlier) mask **both** endpoints — before smoothing, so it can't spread them.
+6. **Smooth:** Savitzky–Golay (window 5, order 2) per joint over every run of annotated frames — two-sided,
+   no lag. Shorter runs are left as is.
+
+### Why world coordinates, before `translate_poses`
+Stage 1 uses `coord: null` (each frame's own camera frame). Smoothing there would mix head motion into the
+joint trajectories. Cleaning at the top of `translate_poses` runs on the raw world positions, before any
+transform, and every coordinate mode downstream gets the same cleaned labels.
+
+### Hook (`data/dataset_egoexo.py`)
+- `Dataset_EgoExo_images` and `Dataset_EgoExo_images_multi`: `self.gt_clean = gt_clean_config(opt.get('gt_clean'))`;
+  `translate_poses` calls `clean_annotation()` first; dropped takes come back empty and are filtered out;
+  a one-line summary is printed per split.
+- `Dataset_EgoExo_forecast` inherits it → stage 2 needs no extra code.
+- Masked joints are removed from `annotation3D`, so `parse_skeleton` marks them not visible — loss and MPJPE
+  already ignore them.
+
+### Config
+```jsonc
+"datasets": { "train": { ..., "gt_clean": true } }          // defaults
+"datasets": { "train": { ..., "gt_clean": {"hampel_min": 0.25, "drop_take": 0.4} } }  // overrides
+```
+On `aj_extentions5`, enabled in the train blocks of `options/aj_experiments/train_egocast_video_depth_unc.json`
+(stage 1), `train_egocast_forecasting_unc.json` and `train_egocast_diffusion_unc.json` (stage 2). Test blocks stay raw.
+On `aj_extentions3/4` it was enabled in `train_egocast_video.json` and `train_egocast_forecasting.json`.
+
+### Results on the raw annotations
+
+| | val | train |
+|---|---|---|
+| Takes dropped (excluding bouldering, already skipped by the dataset) | 7 (`uniandes_dance_002_*` ×3, `uniandes_basketball_004_23/24`, `utokyo_soccer_8000_43_2/4`) | 23 (mostly `uniandes_dance_002_*`, `uniandes_basketball_004_*`) |
+| Bad-frame share before → after, median | 2.0% → 0% | 2.8% → 0% |
+| Bad-frame share before → after, 90th percentile | 10.7% → 1.0% | 12.1% → 1.0% |
+| Mean bone-length std before → after | 3.75 → 2.12 cm | 3.52 → 2.18 cm |
+| Joints flagged as outliers | 1.6% | 1.15% |
+| Bones masked by the recheck | 566 | 1,811 |
+| Annotated joints kept (kept takes, after filling) | 99.6% | 99.7% |
+| Typical shift from smoothing | 1.2 cm | 1.25 cm |
+
+"Bad-frame share" = fraction of a take's frames where some bone is > 15 cm off that take's median length (§12).
+
+End-to-end check on val with `gt_clean: true`: stage-1 dataset keeps 209 / 216 takes (median label change on
+`georgiatech_bike_07_10`: 1.04 cm in per-frame camera coordinates); forecasting dataset keeps 175 takes,
+no `uniandes_dance_002_*`.
+
+Detector breakdown: the temporal check fires on 0–10 % of frames per take; the bone check is stricter and mostly
+flags small face bones (eyes / ears). `utokyo_soccer_8000_43_2` has only 9 frames — too short to use anyway.
+
+### How the defaults were tuned (from the example figures)
+- **Torso anchor added:** in `uniandes_basketball_004_49` (example 1) a right ear 4.6 m from the head survived.
+  It stays wrong over many frames, so its rolling median moved with it; the bone rule then blamed the right eye
+  (both its bones looked off) and the ear was never checked.
+- **`center_abs` 0.3 → 0.5 m:** at 0.3 m the torso check flagged raised arms and dropped clean basketball takes
+  (frames with an outlier rose from 10 % to 15 %); 0.5 m keeps it to gross errors.
+- **Recheck added:** in `fair_bike_06_18` a 72 cm forearm (median 29 cm) survived — the wrist was blamed and
+  refilled, but the elbow was the wrong joint.
+
+### Examples: raw vs cleaned (train)
+Five noisy train takes the cleaner keeps, one per activity, each at the frame with its worst raw bone. Left: raw
+skeleton; middle: after `gt_clean` (× = masked outlier at its raw position, ○ = filled by interpolation, faint
+red = the worst raw bone); right: that bone's length over time, raw vs cleaned. 3D views are scaled to the
+cleaned pose, so raw outliers may run off the panel.
+
+![uniandes_basketball_004_49](docs/gt_clean/1_uniandes_basketball_004_49_frame1861.png)
+*Basketball — right ear annotated 4.6 m from the head (right-eye–right-ear 459 cm vs 15 cm median); the ear is
+masked, bad-frame share 32 % → 0 %.*
+
+![nus_cpr_07_2](docs/gt_clean/2_nus_cpr_07_2_frame1629.png)
+*Health (CPR) — a one-frame 55 cm nose–right-eye spike; the eye is masked and refilled from its neighbours, the
+rest of the trace is only lightly smoothed. 22 % → 0 %.*
+
+![indiana_bike_06_10](docs/gt_clean/3_indiana_bike_06_10_frame2608.png)
+*Bike Repair — nose–left-eye up to 84 cm (median 7 cm) over ~0.5 s; the left eye is masked across the whole
+burst. 18 % → 0 %.*
+
+![upenn_0714_Cooking_1_5](docs/gt_clean/4_upenn_0714_Cooking_1_5_frame12183.png)
+*Cooking — left upper arm 120 cm (median 40 cm) for one frame; the elbow is masked. 23 % → 5 %.*
+
+![upenn_0331_Guitar_4_2](docs/gt_clean/5_upenn_0331_Guitar_4_2_frame3825.png)
+*Music — hips annotated ~15 m away (right shoulder–hip 1,528 cm); masked and partly refilled. 16 % → 1 %.*
+
+### Caveats
+- **Stale stage-1 cache:** `stage1_preds/` is keyed only by checkpoint name (`best_G`). After retraining stage 1
+  on cleaned labels, delete it, or the forecaster silently reuses old predictions.
+- Savitzky–Golay assumes evenly spaced frames; small skipped poses (≤ `max_gap`) inside a segment count as one
+  normal step. Minor.
+- Defaults were set from the label statistics above, not from training runs. The real test: stage-1 run with
+  vs without cleaning, both evaluated on raw val.
+
+---
+
+## 14. Stage-1 video backbone: SpaceTimeTransformer or VideoMAE V2-S (branch `aj_extentions4`, ported to `aj_extentions5`)
+
+The stage-1 video model is now chosen in the options file, under `netG`:
+
+```
+"video_backbone": "spacetimetransformer"   // default if omitted | "videomae_v2_s"
+```
+
+Options files without the key (including old saved stage-1 options that `load_stage1_opt()` reads) fall back to
+SpaceTimeTransformer, so existing runs behave as before.
+
+### Code
+- `models/video_backbones.py` (new):
+  - `define_video_model(opt)` builds the backbone; used by `network.py` and `network_future.py`.
+  - `load_video_pretrained(netG, bare_netG, opt)` loads the backbone weights; replaces the EgoVLP loading
+    block that was duplicated in `ModelEgoCast.load` and `ModelEgoCastEval.load` (`models/model_egocast.py`).
+  - On `aj_extentions5`, `network.py` also uses `VIDEO_FEATURE_DIM` for the RGB width in `feature_dims`, so the
+    concat / `TokenFusion` fusion with the depth branch (§5b) works with either backbone.
+  - `VideoMAEv2ViT`: VideoMAE V2 ViT-S (embed 384, depth 12, 6 heads, mlp ratio 4, patch 16, tubelet 2,
+    fixed sinusoid position embedding, mean pooling + `fc_norm`). Parameter names follow the official
+    OpenGVLab code, so official checkpoints load directly (`module.` / `model.` / `encoder.` prefixes stripped,
+    `head.*` and decoder keys dropped).
+  - `VideoMAEv2Encoder`: wraps the ViT for the EgoCast image window.
+
+### The output does not change for the forecasting module
+Both backbones return **B × 768** (`VIDEO_FEATURE_DIM`). For VideoMAE, a `Linear(384→768)` projects the pooled
+feature. So the stabilizer (`Linear(768 + embed_dim → 256)`), the stage-1 output (51 dims) and the per-frame
+skeletons exported to `stage1_preds/` keep the same shapes.
+
+### VideoMAE input
+```
+B×21×3×224×224 (window_size+1, ImageNet-normalized)
+  → sample 16 frames evenly (video_num_frames)  → B×3×16×224×224
+  → Conv3d patch embed (2×16×16) → 8·14·14 = 1568 tokens × 384
+  → 12 blocks → mean pool → fc_norm → Linear(384→768) → B×768
+```
+Shorter windows at test time (the first frames of a take) are resampled to 16 frames the same way.
+Images not 224×224 are resized.
+
+### Options (`netG`)
+| Key | Default | Meaning |
+|---|---|---|
+| `video_backbone` | `spacetimetransformer` | `spacetimetransformer` \| `videomae_v2_s` |
+| `video_pretrained` | `model_zoo/egovlp.pth` / `model_zoo/vit_s_k710_dl_from_giant.pth` | backbone weights |
+| `video_num_frames` | 16 | frames fed to ViT-S (even; pretrained with 16) |
+| `video_freeze` | false | freeze the backbone (train only projection + pose transformer + stabilizer) |
+| `video_grad_checkpoint` | false | recompute ViT-S block activations in backward to save memory |
+
+On `aj_extentions4` the run used `options/train_egocast_video_videomae.json` (batch 4, lr 1e-5) → `results/EgoCast_Video_VideoMAEv2s`.
+On `aj_extentions5`, `train_egocast_video_depth_unc.json` sets `videomae_v2_s` with the same backbone options, but
+batch 16 and lr 1e-4, so it is not a like-for-like comparison with that run.
+
+ViT-S replaced the earlier ViT-g backbone: the ViT-g weights are behind a request form, while the distilled ViT-S
+weights are a direct download, and ViT-S (~22M params) is far smaller than ViT-g (~1B) and SpaceTimeTransformer (114M).
+
+### Checks
+- Checkpoint loader tested on synthetic checkpoints in the official fine-tuned and pre-trained layouts.
+- Default EgoVLP loading still works after the refactor.
+
+### To run
+1. Download the ViT-S weights into `model_zoo/` (already there on this machine):
+   `wget -O model_zoo/vit_s_k710_dl_from_giant.pth https://huggingface.co/OpenGVLab/VideoMAE2/resolve/main/distill/vit_s_k710_dl_from_giant.pth`
+2. Train with a config that sets `video_backbone: "videomae_v2_s"`. The log prints how many tensors loaded
+   (expect `VideoMAE V2: loaded 160/160 tensors`);
+   loading stops with an error if fewer than half match.
+3. A new stage 1 means new `stage1_preds/`: point the forecaster's `stage1.root` at the new run.
+
+---
+
 ## Open follow-ups
 - [ ] Compare forecaster MPJPE vs `MPJPE_baseline` in `logs/run_forecasting_20261102_1e5.log`.
 - [ ] Replace flatten + `AdaptiveAvgPool1d` in `network_future.py` with last-token / temporal mean / CLS token.
@@ -585,13 +851,17 @@ saved windows); beating Holt would be more convincing.
 - [ ] Stage-1 confidence: per-joint / per-task val MPJPE + temporal-jitter proxy from the cached JSON.
 - [ ] Full-val stage-1 analysis: absolute vs root-aligned MPJPE, per joint and per task.
 - [ ] Sanity-check GT nose-to-camera distance (~48 cm in `uniandes_dance_016_42`, frame 1406).
-- [ ] If worthwhile: Laplace-NLL uncertainty head on stage 1, feed confidence into stage 2 (`input_dim: 75`).
+- [x] Laplace-NLL uncertainty head on stage 1, feed confidence into stage 2 (`input_dim: 75`) — implemented, see §5b; needs a full run.
 - [ ] Filter / split windows that span large frame-ID gaps (max seen: 18,178 video frames in one window).
 - [ ] Try a smaller `window_size` (35 val takes dropped at 80 + 15; median take gives only ~5 windows).
 - [ ] Re-evaluate `best_G.pth` to get the baseline MPJPE per horizon (not in the log).
 - [ ] Predict the residual from the last input pose instead of the absolute pose.
-- [ ] Train-split GT noise report (bad-frame fraction per take, per joint) before choosing smoother settings.
-- [ ] GT cleaning for training targets: outlier detection → mask → interpolate → two-sided smoother, per segment.
-- [ ] Drop / flag mostly-bad takes (`uniandes_dance_002_*`, check `uniandes_basketball_004_*`, `cmu_soccer16_2`).
+- [x] Train-split GT noise report (§13, `tools/gt_clean_report.py`).
+- [x] GT cleaning for training targets: `utils/utils_gt_clean.py`, `gt_clean` option (§13).
+- [x] Drop mostly-bad takes (`drop_take`, §13).
 - [ ] Report MPJPE on raw vs cleaned GT side by side.
 - [ ] Add Holt (linear-trend ETS) per-joint baseline next to hold-last-pose in `evaluate_forecast`.
+- [ ] Train stage 1 with `gt_clean: true` vs without; compare on raw val MPJPE (§13).
+- [ ] Delete `stage1_preds/` after retraining stage 1, then retrain the forecaster.
+- [ ] VideoMAE V2-S vs SpaceTimeTransformer under the depth + uncertainty stage 1 (§14); match batch / lr to the `aj_extentions4` run for a fair comparison.
+- [ ] Stage-1 MPJVE ignores the visibility mask: documented (unfixed) in the `aj_extentions4` notes §15; check whether it applies here too.

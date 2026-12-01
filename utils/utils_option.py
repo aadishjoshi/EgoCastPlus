@@ -60,6 +60,9 @@ def parse(opt_path, is_train=True):
             dataset['dataroot_H'] = os.path.expanduser(dataset['dataroot_H'])
         if 'dataroot_L' in dataset and dataset['dataroot_L'] is not None:
             dataset['dataroot_L'] = os.path.expanduser(dataset['dataroot_L'])
+        # the stage-1 depth branch (netG.depth_model) needs the depth maps from every dataset
+        if opt.get('netG', {}).get('depth_model') and dataset.get('dataset_type', '').lower() == 'egoexo':
+            dataset['depth_model'] = True
 
     # ----------------------------------------
     # path

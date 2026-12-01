@@ -51,19 +51,21 @@ class EgoCastDiffusion(nn.Module):
       t:         B                           diffusion step (0 .. T-1)
       observed:  B x (window + future)       1 for the known (past) frames
       past_mask: B x window                  1 for real past frames, 0 for padding
+      cond:      B x (window + future) x cond_dim   extra per-frame conditioning (e.g. stage-1 log b), optional
     returns      B x (window + future) x D   predicted clean sequence (normalized)
     """
-    def __init__(self, input_dim, num_layer, embed_dim, nhead, opt):
+    def __init__(self, input_dim, num_layer, embed_dim, nhead, opt, cond_dim=0):
         super().__init__()
         opt_net = opt['netG']
         self.window = opt['datasets']['train']['window_size']
         self.future = opt['datasets']['train']['future_frames']
         self.input_dim = input_dim
+        self.cond_dim = cond_dim
         self.embed_dim = embed_dim
         dropout = opt_net.get('dropout')
         dropout = 0.1 if dropout is None else dropout
 
-        self.in_proj = nn.Linear(input_dim + 1, embed_dim)
+        self.in_proj = nn.Linear(input_dim + 1 + cond_dim, embed_dim)
         self.pos_embedding = nn.Parameter(torch.zeros(1, self.window + self.future, embed_dim))
         nn.init.trunc_normal_(self.pos_embedding, std=0.02)
         self.pad_token = nn.Parameter(torch.zeros(embed_dim))
@@ -90,9 +92,13 @@ class EgoCastDiffusion(nn.Module):
         nn.init.zeros_(self.out_proj.weight)
         nn.init.zeros_(self.out_proj.bias)
 
-    def forward(self, x, t, observed, past_mask=None):
+    def forward(self, x, t, observed, past_mask=None, cond=None):
         B, S, _ = x.shape
-        h = self.in_proj(torch.cat([x, observed[..., None].to(x.dtype)], dim=-1))
+        inputs = [x, observed[..., None].to(x.dtype)]
+        if self.cond_dim:
+            assert cond is not None and cond.shape[-1] == self.cond_dim, 'the denoiser expects {} conditioning values per frame'.format(self.cond_dim)
+            inputs.append(cond.to(x.dtype))
+        h = self.in_proj(torch.cat(inputs, dim=-1))
         real = torch.ones(B, S, dtype=torch.bool, device=x.device)
         if past_mask is not None:
             real[:, :self.window] = past_mask.bool()

@@ -10,6 +10,7 @@ import torch
 from torch.utils.data import DataLoader
 from utils import utils_logger
 from utils import utils_option as option
+from utils.utils_stage1 import UncertaintyCalibration
 from data.select_dataset import define_Dataset
 from models.select_model import define_Model
 from utils import utils_transform
@@ -146,6 +147,7 @@ def main(json_path='options/test_avatarposer.json'):
     
     inference_dict = {}
     gt_dict = {}
+    calibration = UncertaintyCalibration() if opt['netG']['uncertainty'] else None
 
     for index, test_data in enumerate(test_loader):
         logger.info("testing the sample {}/{}".format(index, len(test_loader)))
@@ -192,6 +194,8 @@ def main(json_path='options/test_avatarposer.json'):
 
         pos_error.append(pos_error_)
         vel_error.append(vel_error_)
+        if calibration is not None:
+            calibration.add(predicted_position, gt_position, body_parms_pred['log_b'], model.visible[0])
 
         #pos_error_hands.append(pos_error_hands_)
 
@@ -230,6 +234,8 @@ def main(json_path='options/test_avatarposer.json'):
 
     # testing log
     logger.info('Average positional error [cm]: {:<.5f}, Average velocity error [cm/s]: {:<.5f}\n'.format(pos_error*100, vel_error*100))
+    if calibration is not None:
+        calibration.log(logger)
 
 
     

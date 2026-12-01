@@ -5,6 +5,7 @@ from torch.optim import lr_scheduler
 from torch.optim import Adam
 from PIL import Image
 from models.select_model import define_G
+from models.network import aria_output_enabled
 from models.model_base import ModelBase
 from models.loss import CharbonnierLoss
 
@@ -14,6 +15,7 @@ from IPython import embed
 from utils.utils_transform import bgs
 from utils import utils_transform
 from models.video_transformer import SpaceTimeTransformer
+from models.video_backbones import load_video_pretrained
 #from utils import utils_visualize as vis
 #from human_body_prior.tools.rotation_tools import aa2matrot,local2global_pose,matrot2aa
 
@@ -37,6 +39,10 @@ class ModelEgoCast(ModelBase):
         if self.opt_train['E_decay'] > 0:
             self.netE = define_G(opt).to(self.device).eval()
         self.window_size = self.opt['netG']['window_size']
+        # optional stage-1 extensions (models/network.py:EgoCast); all off = original model
+        self.depth_model = bool(self.opt['netG']['depth_model'])
+        self.uncertainty = bool(self.opt['netG']['uncertainty'])
+        self.current_step = 0
         
         #self.video_transformer = SpaceTimeTransformer(num_frames=opt['datasets']['train']['window_size'])
         #self.bm = self.netG.module.body_model
@@ -69,26 +75,14 @@ class ModelEgoCast(ModelBase):
     # ----------------------------------------
     def load(self, test=False):
         if self.opt['netG']['video_model']:
-            load_path_video = 'model_zoo/egovlp.pth'
-            print('Loading model for video [{:s}] ...'.format(load_path_video))
-            model_video = torch.load(load_path_video, map_location='cpu', weights_only=False)
-            m_video_statedict = model_video['state_dict']
-            #new_state_dict = {}
-            #for (key, param) in m_video_statedict.items():
-            #    if 'module.video_model' in key:
-            #        new_key = key[19:]
-            #        new_state_dict[new_key]=param
-            dims = self.netG.state_dict()['module.video_model.temporal_embed'].shape
-            new_temporal_embed = torch.zeros([m_video_statedict['module.video_model.temporal_embed'].shape[0], dims[1], dims[2]])
-            new_temporal_embed[:, :m_video_statedict['module.video_model.temporal_embed'].shape[1]] = m_video_statedict['module.video_model.temporal_embed']
-            m_video_statedict['module.video_model.temporal_embed'] = new_temporal_embed
-            
-            self.netG.load_state_dict(m_video_statedict, strict=False)
+            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-S
+            load_video_pretrained(self.netG, self.get_bare_model(self.netG), self.opt)
             
         load_path_G = self.opt['path']['pretrained_netG'] if test == False else self.opt['path']['pretrained']
         if load_path_G is not None:
             print('Loading model for G [{:s}] ...'.format(load_path_G))
-            self.load_network(load_path_G, self.netG, strict= not self.opt['netG']['video_model'], param_key='params')
+            extended = self.opt['netG']['video_model'] or self.depth_model or self.uncertainty or (self.opt['netG']['fusion'] or 'concat') != 'concat'
+            self.load_network(load_path_G, self.netG, strict= not extended, param_key='params')
         load_path_E = self.opt['path']['pretrained_netE']
         if self.opt_train['E_decay'] > 0:
             if load_path_E is not None:
@@ -198,25 +192,47 @@ class ModelEgoCast(ModelBase):
         self.offset = data['offset'].to(self.device)
         if self.opt['netG']['video_model']:
             self.image = data['image'].to(self.device)
+        self.depth = data['depth'].to(self.device) if self.depth_model else None
         self.visible = data['visible'].to(self.device)
     # ----------------------------------------
     # feed L to netG
     # ----------------------------------------
     def netG_forward(self):
         if self.opt['netG']['video_model']:
-            self.E_global_orientation = self.netG(self.L,self.image)
+            self.E_global_orientation = self.netG(self.L,self.image,depth=self.depth)
             #self.E_global_orientation = self.netG(self.image)
         else:
-            self.E_global_orientation = self.netG(self.L)
+            self.E_global_orientation = self.netG(self.L,depth=self.depth)
+
+    def split_stage1(self, out):
+        """netG output -> (pose output: 51 skeleton [+ 7 aria], per-joint log b or None)"""
+        if self.uncertainty:
+            return out[:, :-17], out[:, -17:]
+        return out, None
+
+    def laplace_nll(self, pred, gt, log_b, visible):
+        """Laplace NLL with one scale b per joint shared by x, y, z (up to a constant):
+        |pred - gt|_1 / b + 3 log b, averaged over the annotated joints. Its minimum over b is at
+        b = mean absolute coordinate error, so b is in meters.
+        During train.uncertainty_warmup iterations the pose is trained with L1 and only b with the NLL."""
+        err = torch.abs(pred - gt).sum(-1)                                     # B x 17
+        warmup = self.opt_train['uncertainty_warmup'] or 0
+        if self.netG.training and self.current_step <= warmup:
+            err = err.detach()
+        nll = err*torch.exp(-log_b) + 3*log_b
+        return (visible*nll).sum()/visible.sum().clamp(min=1)
 
 
     # ----------------------------------------
     # update parameters and get loss
     # ----------------------------------------
     def optimize_parameters(self, current_step):
-        
+        self.current_step = current_step
         self.G_optimizer.zero_grad()
-        self.netG_forward()
+        # train.amp = "bf16": forward pass in bfloat16 autocast (no GradScaler needed); the loss stays in fp32
+        with torch.autocast('cuda', dtype=torch.bfloat16, enabled=self.opt_train['amp'] == 'bf16'):
+            self.netG_forward()
+        self.E_global_orientation = self.E_global_orientation.float()
         loss = self.compute_loss()
         loss.backward()
 
@@ -250,26 +266,31 @@ class ModelEgoCast(ModelBase):
     # loss of the current batch, fills log_dict with its terms
     # ----------------------------------------
     def compute_loss(self):
-        if not self.opt['netG']['use_rot']:
-            global_orientation_loss = (self.visible[:,-1]*self.G_lossfn(self.E_global_orientation.reshape(self.gt.shape[0],17,3), self.gt[:,-1]).mean(axis=2))
-            
-            #the avg error over joints that actually have annotation. 
-            #without it missing joints would make loss smaller than it really is
-            
-            global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum() 
-            loss =  global_orientation_loss 
+        out, log_b = self.split_stage1(self.E_global_orientation)
+        self.E_skel = out[:,:51].reshape(self.gt.shape[0],17,3)
+        global_orientation_loss = (self.visible[:,-1]*self.G_lossfn(self.E_skel, self.gt[:,-1]).mean(axis=2))
+        #the avg error over joints that actually have annotation. 
+        #without it missing joints would make loss smaller than it really is
+        global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum() 
+        pose_loss = global_orientation_loss
+        if self.uncertainty:
+            nll_loss = self.laplace_nll(self.E_skel, self.gt[:,-1], log_b, self.visible[:,-1])
+            warmup = self.opt_train['uncertainty_warmup'] or 0
+            # warmup: L1 trains the pose, the NLL (detached pose) only the scale
+            pose_loss = nll_loss + global_orientation_loss if self.current_step <= warmup else nll_loss
+            self.log_dict['nll_loss'] = nll_loss.item()
+            self.log_dict['mean_b_cm'] = (100*torch.exp(log_b)).mean().item()
+        if not aria_output_enabled(self.opt):
+            loss =  pose_loss 
         else:
-            self.E_skel = self.E_global_orientation[:,:51].reshape(self.gt.shape[0],17,3)
-            self.aria_pos = self.E_global_orientation[:,51:54]
-            self.aria_rot = self.E_global_orientation[:,54:]
-            global_orientation_loss = (self.visible[:,-1]*self.G_lossfn(self.E_skel, self.gt[:,-1]).mean(axis=2))
-            global_orientation_loss = global_orientation_loss.sum()/(global_orientation_loss!=0).sum()
+            self.aria_pos = out[:,51:54]
+            self.aria_rot = out[:,54:]
             aria_pos_loss = self.G_lossaria(self.aria_pos,self.L[:,-1,:3])
             aria_rot_loss = self.G_lossaria(self.aria_rot,self.L[:,-1,3:])
-            loss =  10*global_orientation_loss+aria_pos_loss+aria_rot_loss
+            loss =  10*pose_loss+aria_pos_loss+aria_rot_loss
 
         self.log_dict['global_orientation_loss'] = global_orientation_loss.item()
-        if self.opt['netG']['use_rot']:
+        if aria_output_enabled(self.opt):
             self.log_dict['aria_pos_loss'] = aria_pos_loss.item()
             self.log_dict['aria_rot_loss'] = aria_rot_loss.item()
         return loss
@@ -296,11 +317,14 @@ class ModelEgoCast(ModelBase):
             # the video model needs the image window matching each pose window
             video_model = self.opt['netG']['video_model']
             images = self.image.squeeze(0) if video_model else None
+            depths = self.depth.squeeze(0) if self.depth_model else None
+            # image / depth models: one window per forward pass
+            per_window = video_model or self.depth_model
 
             def run_netG(start, end):
-                if video_model:
-                    return self.netG(self.L[start:end].unsqueeze(0), images[start:end].unsqueeze(0))
-                return self.netG(self.L[start:end].unsqueeze(0))
+                image = images[start:end].unsqueeze(0) if video_model else None
+                depth = depths[start:end].unsqueeze(0) if self.depth_model else None
+                return self.netG(self.L[start:end].unsqueeze(0), image, depth=depth)
 
             with torch.no_grad():
 
@@ -339,7 +363,7 @@ class ModelEgoCast(ModelBase):
                             E_global_orientation_list_1.append(E_global_orientation)
                         E_global_orientation_1 = torch.cat(E_global_orientation_list_1, dim=0)
 
-                    if video_model:
+                    if per_window:
                         # one window at a time: batching every image window of a take would not fit in memory
                         for frame_idx in range(window_size,self.L.shape[0]):
                             input_list_2.append(run_netG(frame_idx-window_size, frame_idx+1))
@@ -352,7 +376,7 @@ class ModelEgoCast(ModelBase):
  
                     E_global_orientation_tensor = torch.cat([E_global_orientation_1,E_global_orientation_2], dim=0)
             self.E_global_orientation = E_global_orientation_tensor
-            self.E = E_global_orientation_tensor.to(self.device)
+            self.E, self.predicted_log_b = self.split_stage1(E_global_orientation_tensor.to(self.device))
             if use_rot:
                 self.E = self.E[:,:51]
             self.predicted_position = self.E.reshape(-1,17,3)
@@ -373,6 +397,9 @@ class ModelEgoCast(ModelBase):
     def current_prediction(self,):
         body_parms = OrderedDict()
         body_parms['position'] = self.predicted_position
+        # per-joint Laplace log-scale (frames x 17), only with netG.uncertainty
+        if getattr(self, 'predicted_log_b', None) is not None:
+            body_parms['log_b'] = self.predicted_log_b
         return body_parms
 
     def current_gt(self, ):
@@ -420,7 +447,25 @@ class ModelEgoCast(ModelBase):
 
 class ModelEgoCastForecast(ModelEgoCast):
     """Forecasting (stage 2): predicts the next future_frames skeletons + aria poses
-    from a past window of stage-1 skeletons + aria poses (data/dataset_egoexo.py:Dataset_EgoExo_forecast)."""
+    from a past window of stage-1 skeletons + aria poses (data/dataset_egoexo.py:Dataset_EgoExo_forecast).
+
+    With datasets.*.stage1_uncertainty the per-joint stage-1 log b (B x window x 17, data['conf']) is
+    appended to every input frame: netG.input_dim = 51 + aria (7 with use_rot, else 3) + 17.
+    self.L stays skeleton + aria, so the metrics and the 'hold last pose' baseline are unchanged."""
+
+    def __init__(self, opt):
+        super(ModelEgoCastForecast, self).__init__(opt)
+        self.stage1_uncertainty = bool(opt['datasets']['train'].get('stage1_uncertainty'))
+        if opt['netG']['net_type'] == 'EgoCast_future':
+            expected = 51 + (7 if opt['datasets']['train']['use_rot'] else 3) + (17 if self.stage1_uncertainty else 0)
+            if opt['netG']['input_dim'] != expected:
+                raise ValueError('netG.input_dim is {} but the forecasting input has {} values per frame '
+                                 '(51 skeleton + aria pose{})'.format(opt['netG']['input_dim'], expected,
+                                 ' + 17 stage-1 log b' if self.stage1_uncertainty else ''))
+
+    def net_input(self):
+        """Past window fed to the deterministic forecaster: skeleton + aria [+ stage-1 log b]."""
+        return torch.cat([self.L, self.conf], dim=-1) if self.conf is not None else self.L
 
     def feed_data(self, data, need_H=True, test=False):
         self.L = data['cond'].to(self.device)           # B x window x (51 + aria)
@@ -433,9 +478,10 @@ class ModelEgoCastForecast(ModelEgoCast):
         self.future_mask = (data['future_mask'].to(self.device) if 'future_mask' in data
                             else torch.ones(self.gt.shape[:2], device=self.device))             # B x future
         self.full = data['full'] if 'full' in data else torch.ones(self.gt.shape[0], dtype=torch.bool)
+        self.conf = data['conf'].to(self.device) if self.stage1_uncertainty else None  # B x window x 17
 
     def netG_forward(self):
-        self.E_global_orientation = self.netG(self.L, past_mask=self.past_mask, dt=self.dt)
+        self.E_global_orientation = self.netG(self.net_input(), past_mask=self.past_mask, dt=self.dt)
 
     def aria_loss(self, pred, gt):
         # L1 averaged over the real future frames (equals nn.L1Loss() without padding)
@@ -541,6 +587,14 @@ class ModelEgoCastDiffusion(ModelEgoCastForecast):
         offset[:, :54] = self.origin.repeat(1, 18)
         return seq + sign * offset[:, None]
 
+    def diffusion_cond(self):
+        """Per-frame conditioning of the denoiser: stage-1 log b on the past frames, zero on the future
+        (B x (window + future) x 17), or None without stage1_uncertainty."""
+        if self.conf is None:
+            return None
+        B, F = self.gt.shape[:2]
+        return torch.cat([self.conf, self.conf.new_zeros(B, F, self.conf.shape[-1])], dim=1)
+
     def observed_mask(self, B):
         W, F = self.L.shape[1], self.gt.shape[1]
         observed = torch.zeros(B, W + F, device=self.device)
@@ -561,7 +615,7 @@ class ModelEgoCastDiffusion(ModelEgoCastForecast):
         a = self.alphas_cumprod[t][:, None, None]
         x_t = a.sqrt() * x0 + (1 - a).sqrt() * torch.randn_like(x0)
         x_in = torch.where(observed[..., None].bool(), x0, x_t)
-        pred_x0 = self.netG(x_in, t, observed, self.past_mask)
+        pred_x0 = self.netG(x_in, t, observed, self.past_mask, cond=self.diffusion_cond())
         W = self.L.shape[1]
         self.E_global_orientation = self.denormalize(pred_x0)[:, W:].reshape(B, -1)
 
@@ -581,6 +635,8 @@ class ModelEgoCastDiffusion(ModelEgoCastForecast):
         # repeat every window K times (window-major) and its normalization origin with it
         x0_obs = x0_obs.repeat_interleave(K, dim=0)
         past_mask = self.past_mask.repeat_interleave(K, dim=0) if self.past_mask is not None else None
+        cond = self.diffusion_cond()
+        cond = cond.repeat_interleave(K, dim=0) if cond is not None else None
         observed = self.observed_mask(B * K)
         obs = observed[..., None].bool()
         if self.generator is None:
@@ -590,7 +646,7 @@ class ModelEgoCastDiffusion(ModelEgoCastForecast):
         steps = torch.linspace(self.T - 1, 0, self.sampling_steps, device=self.device).round().long()
         for i, t in enumerate(steps):
             x_in = torch.where(obs, x0_obs, x)
-            pred_x0 = net(x_in, t.expand(B * K), observed, past_mask)
+            pred_x0 = net(x_in, t.expand(B * K), observed, past_mask, cond=cond)
             if i == len(steps) - 1:
                 x = pred_x0
                 break
@@ -670,21 +726,8 @@ class ModelEgoCastEval(ModelBase):
     # ----------------------------------------
     def load(self, test=False):
         if self.opt['netG']['video_model']:
-            load_path_video = 'model_zoo/egovlp.pth'
-            print('Loading model for video [{:s}] ...'.format(load_path_video))
-            model_video = torch.load(load_path_video, map_location='cpu', weights_only=False)
-            m_video_statedict = model_video['state_dict']
-            #new_state_dict = {}
-            #for (key, param) in m_video_statedict.items():
-            #    if 'module.video_model' in key:
-            #        new_key = key[19:]
-            #        new_state_dict[new_key]=param
-            dims = self.netG.state_dict()['module.video_model.temporal_embed'].shape
-            new_temporal_embed = torch.zeros([m_video_statedict['module.video_model.temporal_embed'].shape[0], dims[1], dims[2]])
-            new_temporal_embed[:, :m_video_statedict['module.video_model.temporal_embed'].shape[1]] = m_video_statedict['module.video_model.temporal_embed']
-            m_video_statedict['module.video_model.temporal_embed'] = new_temporal_embed
-            
-            self.netG.load_state_dict(m_video_statedict, strict=False)
+            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-S
+            load_video_pretrained(self.netG, self.get_bare_model(self.netG), self.opt)
             
         load_path_G = self.opt['path']['pretrained_netG'] if test == False else self.opt['path']['pretrained']
         if load_path_G is not None:

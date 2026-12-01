@@ -14,7 +14,7 @@ from utils import utils_option as option
 from data.select_dataset import define_Dataset
 from models.select_model import define_Model
 from utils import utils_transform
-from utils.utils_stage1 import prepare_stage1
+from utils.utils_stage1 import prepare_stage1, UncertaintyCalibration
 from utils.utils_forecast import evaluate_forecast
 import torchvision.transforms as T
 import pickle
@@ -251,7 +251,10 @@ def main(json_path='options/train_egocast_imu.json'):
                                       num_workers=dataset_opt['dataloader_num_workers'],
                                       drop_last=True,
                                       pin_memory=True,
-                                      generator=torch.Generator().manual_seed(seed)
+                                      generator=torch.Generator().manual_seed(seed),
+                                      # workers stay alive between epochs (an epoch is only ~50 iterations)
+                                      **({'persistent_workers': True, 'prefetch_factor': 4}
+                                         if dataset_opt['dataloader_num_workers'] else {})
                                       )
         elif phase == 'test':
             test_set = define_Dataset(dataset_opt)
@@ -441,6 +444,7 @@ def main(json_path='options/train_egocast_imu.json'):
                 inference_dict = {}
                 gt_dict = {}
                 baseline_dict = {}
+                calibration = UncertaintyCalibration() if opt['netG']['uncertainty'] else None
                 
                 for index, test_data in enumerate(test_loader):
 
@@ -491,6 +495,8 @@ def main(json_path='options/train_egocast_imu.json'):
                                      test_data['cond'])
                         #save_videos(gt_position,predicted_position,model.visible[0],video_dir)
                     #test_data['gt'][0].cpu()gt_position.cpu()
+                    if calibration is not None:
+                        calibration.add(predicted_position, gt_position, body_parms_pred['log_b'], model.visible[0])
                     if model.visible.max() !=0:
                         pos_error.append(pos_error_)
                         pos_error_baseline.append(pos_error_baseline_)
@@ -543,6 +549,12 @@ def main(json_path='options/train_egocast_imu.json'):
                     tb_writer.add_scalar('val/MPJVE_cm_s', float(vel_error)*100, current_step)
                     tb_writer.add_scalar('val/baseline_MPJPE_cm', float(pos_error_baseline)*100, current_step)
                     tb_writer.flush()
+                if calibration is not None:
+                    calib = calibration.log(logger, '<epoch:{:3d}, iter:{:8,d}> '.format(epoch, current_step))
+                    if calib is not None and tb_writer is not None:
+                        tb_writer.add_scalar('val/mean_b_cm', calib['mean_b_cm'], current_step)
+                        tb_writer.add_scalar('val/uncertainty_spearman', calib['spearman'], current_step)
+                        tb_writer.add_scalar('val/uncertainty_nll', calib['nll'], current_step)
                 finish_test(pos_error.item())
 
         epoch += 1

@@ -206,13 +206,38 @@ class ModelBase():
             param_key_2 = 'stabilizer.0.weight'
             if param_key_2 not in state_dict_old:
                 param_key_2 = 'stabilizer.1.weight'
-            load_stabilizer = network.state_dict()[param_key_].shape[1]==state_dict_old[param_key_2].shape[1]
+            new_w = network.state_dict()[param_key_]
+            old_w = state_dict_old[param_key_2]
+            load_stabilizer = new_w.shape[1]==old_w.shape[1]
+            # concat fusion with an extra modality appended (e.g. NewBaseline [motion, rgb] -> [motion, rgb, depth]):
+            # keep the old input columns, zero the new ones, so the finetune starts at the checkpoint's predictions
+            widen_stabilizer = (not load_stabilizer and param_key_ == param_key_2 and new_w.shape[0] == old_w.shape[0]
+                                and new_w.shape[1] > old_w.shape[1])
             for param_key,value in state_dict_old.items():
                 if 'stabilizer' not in param_key:
                     state_dict_old_[param_key]=value
-                elif load_stabilizer:
+                elif load_stabilizer or (widen_stabilizer and network.state_dict()[param_key].shape == value.shape):
                      state_dict_old_[param_key]=value
                      print('loading stabilizer!')
+            # head-pose input widened (e.g. use_rot: 3 -> 7 values per frame): keep the old input columns, zero the
+            # new ones, so the finetune starts at the checkpoint's predictions
+            emb_key = 'linear_embedding.weight'
+            if emb_key in state_dict_old and emb_key in network.state_dict():
+                old_e, new_e = state_dict_old[emb_key], network.state_dict()[emb_key]
+                if old_e.shape != new_e.shape:
+                    if old_e.shape[0] == new_e.shape[0] and new_e.shape[1] > old_e.shape[1]:
+                        e = torch.zeros_like(new_e)
+                        e[:, :old_e.shape[1]] = old_e.to(e.device, e.dtype)
+                        state_dict_old_[emb_key] = e
+                        print('loading linear_embedding widened {} -> {} inputs (new columns zero-init)'.format(old_e.shape[1], new_e.shape[1]))
+                    else:
+                        state_dict_old_.pop(emb_key, None)
+                        print('linear_embedding shape {} -> {}: not loaded'.format(tuple(old_e.shape), tuple(new_e.shape)))
+            if widen_stabilizer:
+                w = torch.zeros_like(new_w)
+                w[:, :old_w.shape[1]] = old_w.to(w.device, w.dtype)
+                state_dict_old_[param_key_] = w
+                print('loading stabilizer widened {} -> {} inputs (new columns zero-init)'.format(old_w.shape[1], new_w.shape[1]))
                 #else:
                 #    state_dict_old = state_dict_old[param_key]
             #state_dict = network.state_dict()

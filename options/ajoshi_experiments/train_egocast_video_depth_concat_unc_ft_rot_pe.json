@@ -1,0 +1,115 @@
+{
+  "task": "EgoCast"  //  root/task/videos-models-options
+  , "model": "egocast" // "plain"
+  , "gpu_ids": [0,1,2,3]       // same as NewBaseline
+
+  , "merge_bn": false               // merge BN
+  , "merge_bn_startpoint": 45000  // merge BN after N iterations (beyond max_iter -> never on this machine)
+
+  , "path": {
+    "root": "results/EgoCast_Video_Depth_Concat_Unc_FT_RotPE",
+    "pretrained_netG": "results/EgoCast_Video_Depth_Concat_Unc_FT_NewBaseline/EgoCast/models/best_G.pth", // finetune init: video+depth concat (13.84 cm val @ 6k); linear_embedding widened 3 -> 7 with zero rotation columns, zero pos embedding -> starts at the same predictions
+    "log": "log1"
+
+  }
+  , "support_dir": "support_data/"
+  ,"wandb_mode":"disabled" //online, disabled
+  , "wandb_name": "EgoCast_Video_Depth_Concat_Unc_FT_RotPE"
+  , "datasets": {
+    "train": {
+      "name": "train_dataset"           // just name
+      , "dataset_type": "egoexo"         // "amass" 
+      , "dataroot": "/home/jmk445/datasets/egodataset/dataset"// path of training dataset
+      , "split": "train"
+      , "dataloader_shuffle": true
+      , "dataloader_num_workers": 12    // was 0 (data loading in the main process)
+      , "dataloader_batch_size": 8      // same as NewBaseline
+      , "num_input": 1
+      , "window_size": 20
+      , "fold": 1
+      , "single_joint":true
+      , "video_model":true
+      , "use_aria":true
+      ,"use_pseudo":false
+      ,"gt_clean":true                  // clean noisy GT (utils/utils_gt_clean.py): outlier masking + two-sided smoothing; test stays raw
+      ,"use_rot":true
+      ,"coord": null //"aria" for frame normalization, "global" for global coordinates
+      ,"depth_folder": "image_takes/aria_214_depth" // precompute_depth.py output (relative to dataroot); used with netG.depth_model
+    }
+    , "test": {
+      "name": "test_dataset"            // just name
+      , "dataset_type": "egoexo"         // "amass" 
+      , "dataroot": "/home/jmk445/datasets/egodataset/dataset"  // path of testing dataset
+      , "dataloader_batch_size": 1      // must be 1: val returns whole takes of varying length
+      , "num_input": 1                  // number of tracking devices  3 | 4
+      , "window_size": 20
+      , "fold": 2
+      , "single_joint":true
+      , "video_model":true
+      , "use_aria":true
+      ,"forecast_sec":0
+      , "split": "val"
+      ,"use_pseudo":false
+      ,"use_rot":true
+      ,"coord":null //"aria" for frame normalization, "global" for global coordinates
+      ,"depth_folder": "image_takes/aria_214_depth"
+    }
+  }
+
+  , "netG": {
+    "net_type": "EgoCast" 
+    , "num_layer": 3 
+    , "input_dim": 7        // 3 if only position. 7 if rotation is included
+    , "output_dim": 132       // ouput channel number   #132
+    , "embed_dim": 256          // channel number of linear embedding for transformer
+    , "nhead": 8          // 
+    , "init_type": "kaiming_normal"         // "orthogonal" | "normal" | "uniform" | "xavier_normal" | "xavier_uniform" | "kaiming_normal" | "kaiming_uniform"
+    , "init_bn_type": "uniform"         // "uniform" | "constant"
+    , "init_gain": 0.2
+    , "video_model":true
+    , "video_backbone": "videomae_v2_s" // "spacetimetransformer" (default if omitted, EgoVLP init) | "videomae_v2_s"
+    , "video_pretrained": "model_zoo/vit_s_k710_dl_from_giant.pth" // VideoMAE V2 ViT-S distilled from ViT-g
+    , "video_num_frames": 16          // frames sampled uniformly from the window_size+1 images (even, pre-trained with 16)
+    , "video_freeze": false           // true: train only the projection + pose transformer + stabilizer
+    , "video_grad_checkpoint": false  // true: recompute ViT-S activations in backward to save memory
+    , "use_rot": true
+    , "aria_output": false         // rotation as input only: keep the 51-d skeleton head + pose-only loss (use_rot alone would add a 7-d aria head and 10x pose weight)
+    , "motion_pos_embedding": true // learned (zero-init) positional embedding on the head-pose tokens
+    , "quat_align": true           // flip window quaternions into the last frame's hemisphere (q and -q are the same rotation)
+    , "depth_model": true          // depth branch: ResNet-18 + temporal transformer on precomputed depth maps (false = original)
+    , "depth_dim": 256             // depth embedding size
+    , "fusion": "concat"           // [motion, rgb, depth] -> stabilizer MLP; the only fusion that can reuse the NewBaseline head
+    , "fusion_layers": 2           // unused with concat
+    , "uncertainty": true          // per-joint Laplace log-scale head (new, b starts at 5 cm), trained with Laplace NLL
+    , "uncertainty_detach": true   // log b head on detached features: its NLL gradient wrecked the NewBaseline trunk (22 cm @ 1k)
+  }
+
+  , "train": {
+    "G_lossfn_type": "l1"               // "l1" preferred | "l2sum" | "l2" | "ssim" 
+    , "G_lossfn_weight": 1.0            // default
+
+    , "G_optimizer_type": "adam"        // fixed, adam is enough
+    , "G_optimizer_lr": 2.5e-5         // NewBaseline final lr (1e-4 halved twice by plateau)
+    , "G_optimizer_clipgrad": null      // unused
+
+    , "G_scheduler_type": "ReduceLROnPlateau" // "MultiStepLR" is enough  // scaled for M1 Pro run (~25 iters/epoch)
+    , "G_scheduler_gamma": 0.5
+    , "G_scheduler_monitor": "val"
+    , "G_scheduler_patience": 5     // same as NewBaseline
+     , "G_scheduler_min_lr": 1e-7
+
+    , "G_regularizer_orthstep": null    // unused
+    , "G_regularizer_clipstep": null    // unused
+
+    , "max_iter": 50000                   // stop training after N iterations (~1 epoch on 822 samples @ bs 4)
+    //, "resume_iter": 1000                // resume from models/<N>_G.pth; null = latest checkpoint
+
+    , "checkpoint_test": 1000          // evaluate on val once, at max_iter
+    , "checkpoint_save": 5000             // for saving model (~470 MB per checkpoint)
+    , "checkpoint_print": 100          // for print
+    , "G_param_strict":false
+    , "uncertainty_warmup": 2000      // iters of L1 on the pose (+ NLL on the scale only) before the full Laplace NLL
+    , "amp": "bf16"                 // bf16 autocast for the training forward pass; null = fp32 (evaluation stays fp32)
+    , "manual_seed": 1234                 // seeds random/numpy/torch and the train dataloader shuffle
+  }
+}
