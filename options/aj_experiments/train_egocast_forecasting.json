@@ -33,6 +33,7 @@
       , "video_model":false
       , "use_aria":true
       ,"use_pseudo":false
+      ,"gt_clean":true                  // clean noisy GT (utils/utils_gt_clean.py): outlier masking + two-sided smoothing; test stays raw
       ,"use_rot":true
       ,"coord": "aria"                  // "aria": first-frame camera coordinates, "global", null: per-frame camera; stage-1 predictions are converted to it
       ,"future_frames":15               // number of future frames to forecast

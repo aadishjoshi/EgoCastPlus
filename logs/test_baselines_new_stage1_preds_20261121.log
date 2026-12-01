@@ -1,0 +1,17 @@
+26-11-21 18:19:31.169 : Using cached stage-1 predictions [results/jh3_new_stage1_check\EgoExo\stage1_preds\val_pred_best_G.json]
+26-11-21 18:20:29.487 : Training-free baselines on [val], input: stage-1 predictions
+26-11-21 18:20:29.489 : last input pose  MPJPE 35.35 cm | MPJVE 68.69 cm/s | t+1:27.23 t+2:28.23 t+3:29.43 t+4:30.70 t+5:32.00 t+6:33.28 t+7:34.53 t+8:35.73 t+9:36.90 t+10:38.00 t+11:39.03 t+12:40.00 t+13:40.91 t+14:41.75 t+15:42.52
+26-11-21 18:20:29.490 : last input pose  MPJPE per task [cm]: Basketball:64.05 Bike Repair:40.28 Cooking:21.65 Dance:44.16 Health:19.65 Music:24.21 Soccer:106.56
+26-11-21 18:20:29.491 : last input pose  MPJVE per task [cm/s]: Basketball:104.27 Bike Repair:41.34 Cooking:46.24 Dance:143.12 Health:27.63 Music:36.22 Soccer:304.16
+26-11-21 18:20:29.492 : const vel n=1    MPJPE 44.31 cm | MPJVE 80.76 cm/s | t+1:27.25 t+2:28.35 t+3:29.91 t+4:31.85 t+5:34.13 t+6:36.70 t+7:39.56 t+8:42.55 t+9:45.79 t+10:49.14 t+11:52.62 t+12:56.25 t+13:59.83 t+14:63.47 t+15:67.20
+26-11-21 18:20:29.493 : const vel n=1    MPJPE per task [cm]: Basketball:74.83 Bike Repair:47.24 Cooking:25.44 Dance:70.19 Health:25.18 Music:27.00 Soccer:95.68
+26-11-21 18:20:29.493 : const vel n=1    MPJVE per task [cm/s]: Basketball:127.33 Bike Repair:52.52 Cooking:50.69 Dance:168.71 Health:34.02 Music:39.75 Soccer:317.73
+26-11-21 18:20:29.494 : const vel n=3    MPJPE 43.21 cm | MPJVE 78.60 cm/s | t+1:27.36 t+2:28.49 t+3:30.00 t+4:31.84 t+5:33.98 t+6:36.38 t+7:38.99 t+8:41.75 t+9:44.69 t+10:47.76 t+11:50.89 t+12:54.11 t+13:57.33 t+14:60.61 t+15:63.94
+26-11-21 18:20:29.495 : const vel n=3    MPJPE per task [cm]: Basketball:74.86 Bike Repair:46.72 Cooking:25.17 Dance:65.73 Health:23.83 Music:26.55 Soccer:95.65
+26-11-21 18:20:29.495 : const vel n=3    MPJVE per task [cm/s]: Basketball:125.29 Bike Repair:50.71 Cooking:49.96 Dance:162.76 Health:32.04 Music:38.89 Soccer:313.21
+26-11-21 18:20:29.496 : const vel n=5    MPJPE 42.45 cm | MPJVE 77.33 cm/s | t+1:27.37 t+2:28.50 t+3:30.00 t+4:31.79 t+5:33.86 t+6:36.15 t+7:38.62 t+8:41.23 t+9:43.98 t+10:46.80 t+11:49.70 t+12:52.65 t+13:55.64 t+14:58.67 t+15:61.74
+26-11-21 18:20:29.497 : const vel n=5    MPJPE per task [cm]: Basketball:74.81 Bike Repair:46.30 Cooking:25.10 Dance:62.37 Health:22.96 Music:26.38 Soccer:97.29
+26-11-21 18:20:29.497 : const vel n=5    MPJVE per task [cm/s]: Basketball:124.09 Bike Repair:49.45 Cooking:49.57 Dance:159.16 Health:31.00 Music:38.52 Soccer:313.09
+26-11-21 18:20:29.498 : const vel n=10   MPJPE 41.72 cm | MPJVE 75.94 cm/s | t+1:27.41 t+2:28.62 t+3:30.18 t+4:32.01 t+5:34.04 t+6:36.22 t+7:38.52 t+8:40.90 t+9:43.38 t+10:45.91 t+11:48.48 t+12:51.09 t+13:53.70 t+14:56.33 t+15:58.96
+26-11-21 18:20:29.498 : const vel n=10   MPJPE per task [cm]: Basketball:76.76 Bike Repair:45.24 Cooking:24.83 Dance:58.31 Health:22.26 Music:26.17 Soccer:98.83
+26-11-21 18:20:29.499 : const vel n=10   MPJVE per task [cm/s]: Basketball:124.56 Bike Repair:47.15 Cooking:48.90 Dance:154.83 Health:29.85 Music:38.07 Soccer:312.99

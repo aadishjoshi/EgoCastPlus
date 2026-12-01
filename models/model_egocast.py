@@ -14,6 +14,7 @@ from IPython import embed
 from utils.utils_transform import bgs
 from utils import utils_transform
 from models.video_transformer import SpaceTimeTransformer
+from models.video_backbones import load_video_pretrained
 #from utils import utils_visualize as vis
 #from human_body_prior.tools.rotation_tools import aa2matrot,local2global_pose,matrot2aa
 
@@ -69,21 +70,8 @@ class ModelEgoCast(ModelBase):
     # ----------------------------------------
     def load(self, test=False):
         if self.opt['netG']['video_model']:
-            load_path_video = 'model_zoo/egovlp.pth'
-            print('Loading model for video [{:s}] ...'.format(load_path_video))
-            model_video = torch.load(load_path_video, map_location='cpu', weights_only=False)
-            m_video_statedict = model_video['state_dict']
-            #new_state_dict = {}
-            #for (key, param) in m_video_statedict.items():
-            #    if 'module.video_model' in key:
-            #        new_key = key[19:]
-            #        new_state_dict[new_key]=param
-            dims = self.netG.state_dict()['module.video_model.temporal_embed'].shape
-            new_temporal_embed = torch.zeros([m_video_statedict['module.video_model.temporal_embed'].shape[0], dims[1], dims[2]])
-            new_temporal_embed[:, :m_video_statedict['module.video_model.temporal_embed'].shape[1]] = m_video_statedict['module.video_model.temporal_embed']
-            m_video_statedict['module.video_model.temporal_embed'] = new_temporal_embed
-            
-            self.netG.load_state_dict(m_video_statedict, strict=False)
+            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-S
+            load_video_pretrained(self.netG, self.get_bare_model(self.netG), self.opt)
             
         load_path_G = self.opt['path']['pretrained_netG'] if test == False else self.opt['path']['pretrained']
         if load_path_G is not None:
@@ -420,13 +408,71 @@ class ModelEgoCast(ModelBase):
 
 class ModelEgoCastForecast(ModelEgoCast):
     """Forecasting (stage 2): predicts the next future_frames skeletons + aria poses
-    from a past window of stage-1 skeletons + aria poses (data/dataset_egoexo.py:Dataset_EgoExo_forecast)."""
+    from a past window of stage-1 skeletons + aria poses (data/dataset_egoexo.py:Dataset_EgoExo_forecast).
+
+    netG.rel_input (optional, defaults to netG.velocity):
+      - the input window is expressed relative to the last observed camera position, so the same motion
+        gives the same input wherever the person stands in the take
+    netG.velocity (optional, default off):
+      - the network outputs per-frame displacements (velocities) of the joints and the camera position,
+        integrated (cumulative sum) from the last observed pose; the camera rotation is a residual
+        on the last observed rotation
+      - the last layer starts at zero, so training starts from the last-observed-pose baseline
+    train.vel_loss_weight (optional): weight of an L1 loss between predicted and ground-truth joint
+    velocities over consecutive future frames."""
+
+    def __init__(self, opt):
+        super(ModelEgoCastForecast, self).__init__(opt)
+        if self.opt['netG']['velocity'] and self.opt['is_train']:
+            last_layer = self.get_bare_model(self.netG).stabilizer[-1]
+            nn.init.zeros_(last_layer.weight)
+            nn.init.zeros_(last_layer.bias)
 
     def feed_data(self, data, need_H=True, test=False):
         self.L = data['cond'].to(self.device)           # B x window x (51 + aria)
         self.gt = data['gt'].to(self.device)            # B x future x 17 x 3
         self.visible = data['visible'].to(self.device)  # B x future x 17
         self.aria = data['aria'].to(self.device)        # B x future x aria
+        # padding masks (1 = real frame) and past frame times relative to the anchor [s]
+        self.past_mask = data['past_mask'].to(self.device) if 'past_mask' in data else None      # B x window
+        self.dt = data['dt'].to(self.device) if 'dt' in data else None                          # B x window
+        self.future_mask = (data['future_mask'].to(self.device) if 'future_mask' in data
+                            else torch.ones(self.gt.shape[:2], device=self.device))             # B x future
+        self.full = data['full'] if 'full' in data else torch.ones(self.gt.shape[0], dtype=torch.bool)
+
+    def aria_loss(self, pred, gt):
+        # L1 averaged over the real future frames (equals nn.L1Loss() without padding)
+        frame_loss = torch.abs(pred - gt).mean(axis=-1)
+        return (self.future_mask*frame_loss).sum()/self.future_mask.sum().clamp(min=1)
+
+    def netG_forward(self):
+        opt_net = self.opt['netG']
+        velocity = bool(opt_net['velocity'])
+        # rel_input defaults to velocity, so the earlier velocity configs keep meaning relative input + velocity
+        rel_input = velocity if opt_net['rel_input'] is None else bool(opt_net['rel_input'])
+        if not velocity and not rel_input:
+            self.E_global_orientation = self.netG(self.L, past_mask=self.past_mask, dt=self.dt)
+            return
+        B, _, D = self.L.shape
+        last = self.L[:, -1]                            # B x (51 + aria): last observed skeleton + camera (always real)
+        shift = self.L.new_zeros(B, D)
+        if rel_input:
+            # shift the 17 joints and the camera position (18 x 3 values) by the last observed camera
+            # position, not the camera rotation; self.L itself stays untouched: the evaluation reads the
+            # last observed pose from it
+            shift[:, :54] = last[:, 51:54].repeat(1, 18)
+        net_in = self.L - shift[:, None]
+        if self.past_mask is not None:
+            net_in = net_in*self.past_mask[..., None]   # padded past frames stay zero after the shift
+        out = self.netG(net_in, past_mask=self.past_mask, dt=self.dt).reshape(B, self.gt.shape[1], -1)
+        if velocity:
+            position = last[:, None, :54] + torch.cumsum(out[..., :54], dim=1)
+            rotation = last[:, None, 54:] + out[..., 54:]
+        else:
+            # relative input only: absolute positions, predicted relative to the last camera position
+            position = out[..., :54] + shift[:, None, :54]
+            rotation = out[..., 54:]
+        self.E_global_orientation = torch.cat([position, rotation], dim=-1).reshape(B, -1)
 
     def split_output(self):
         out = self.E_global_orientation.reshape(self.gt.shape[0], self.gt.shape[1], -1)
@@ -440,7 +486,7 @@ class ModelEgoCastForecast(ModelEgoCast):
     def compute_loss(self):
         skel, aria = self.split_output()
         global_orientation_loss = self.skeleton_loss(skel, self.gt)
-        aria_pos_loss = self.G_lossaria(aria[..., :3], self.aria[..., :3])
+        aria_pos_loss = self.aria_loss(aria[..., :3], self.aria[..., :3])
         self.log_dict['global_orientation_loss'] = global_orientation_loss.item()
         self.log_dict['aria_pos_loss'] = aria_pos_loss.item()
         if self.opt['datasets']['train']['norm']:
@@ -452,9 +498,16 @@ class ModelEgoCastForecast(ModelEgoCast):
         else:
             loss = 10*global_orientation_loss + 10*aria_pos_loss
         if self.aria.shape[-1] > 3:
-            aria_rot_loss = self.G_lossaria(aria[..., 3:], self.aria[..., 3:])
+            aria_rot_loss = self.aria_loss(aria[..., 3:], self.aria[..., 3:])
             loss = loss + aria_rot_loss
             self.log_dict['aria_rot_loss'] = aria_rot_loss.item()
+        if self.opt_train['vel_loss_weight']:
+            # joint velocities between consecutive future frames, for joints annotated in both
+            vel_visible = self.visible[:, 1:]*self.visible[:, :-1]
+            vel_err = self.G_lossfn(torch.diff(skel, dim=1), torch.diff(self.gt, dim=1)).mean(axis=-1)
+            vel_loss = (vel_visible*vel_err).sum()/vel_visible.sum().clamp(min=1)
+            self.log_dict['vel_loss'] = vel_loss.item()
+            loss = loss + self.opt_train['vel_loss_weight']*vel_loss
         return loss
 
     def test(self):
@@ -511,21 +564,8 @@ class ModelEgoCastEval(ModelBase):
     # ----------------------------------------
     def load(self, test=False):
         if self.opt['netG']['video_model']:
-            load_path_video = 'model_zoo/egovlp.pth'
-            print('Loading model for video [{:s}] ...'.format(load_path_video))
-            model_video = torch.load(load_path_video, map_location='cpu', weights_only=False)
-            m_video_statedict = model_video['state_dict']
-            #new_state_dict = {}
-            #for (key, param) in m_video_statedict.items():
-            #    if 'module.video_model' in key:
-            #        new_key = key[19:]
-            #        new_state_dict[new_key]=param
-            dims = self.netG.state_dict()['module.video_model.temporal_embed'].shape
-            new_temporal_embed = torch.zeros([m_video_statedict['module.video_model.temporal_embed'].shape[0], dims[1], dims[2]])
-            new_temporal_embed[:, :m_video_statedict['module.video_model.temporal_embed'].shape[1]] = m_video_statedict['module.video_model.temporal_embed']
-            m_video_statedict['module.video_model.temporal_embed'] = new_temporal_embed
-            
-            self.netG.load_state_dict(m_video_statedict, strict=False)
+            # backbone from opt['netG']['video_backbone']: EgoVLP SpaceTimeTransformer (default) or VideoMAE V2-S
+            load_video_pretrained(self.netG, self.get_bare_model(self.netG), self.opt)
             
         load_path_G = self.opt['path']['pretrained_netG'] if test == False else self.opt['path']['pretrained']
         if load_path_G is not None:

@@ -19,6 +19,7 @@ import matplotlib.pyplot as plt
 import joblib
 #from mpi4py import MPI
 from scipy.spatial.transform import Rotation as R
+from utils.utils_gt_clean import gt_clean_config, clean_annotation, summarize_stats
 
 # seeding is done in the training script from opt['train']['manual_seed']
 
@@ -72,6 +73,9 @@ class Dataset_EgoExo_images(Dataset):
         self.use_rot = opt["use_rot"]
         self.coord = opt["coord"]
         self.slice_window =  slice_window
+        # optional cleaning of the GT annotations (utils/utils_gt_clean.py), before any coordinate change
+        self.gt_clean = gt_clean_config(opt.get('gt_clean'))
+        self.gt_clean_stats = []
         # load sequences paths
         
         self.image_folder = self.root+'/'+ image_folder
@@ -149,8 +153,11 @@ class Dataset_EgoExo_images(Dataset):
         new_pose = {}
         for pose in self.poses:
             #if(len(self.poses[pose]))>self.slice_window+2:
-            new_pose[pose] = self.poses[pose]
+            if self.poses[pose]:  # empty: dropped by gt_clean
+                new_pose[pose] = self.poses[pose]
         self.poses = new_pose
+        if self.gt_clean:
+            print('[{}] {}'.format(self.split, summarize_stats(self.gt_clean_stats)))
 
         #Keep only frames with an extracted image; drop takes whose folders are empty or too short.
         if opt['video_model']:
@@ -188,6 +195,11 @@ class Dataset_EgoExo_images(Dataset):
         print('No camera list: {}'.format(no_cam_list))
 
     def translate_poses(self, anno, cams, coord,use_rot=False):
+        if self.gt_clean:  # raw annotations are in world coordinates here; a dropped take comes back empty
+            anno, stats = clean_annotation(anno, self.gt_clean)
+            self.gt_clean_stats.append(stats)
+            if anno is None:
+                return {}, {}
         trajectory = {}
         to_remove = []
         for key in cams.keys():
@@ -349,15 +361,37 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
     opt['stage1_pred'] when pred_input is true, otherwise the ground truth. The predictions are
     converted from the stage-1 coordinates (opt['stage1_coord']) to the coordinates of this dataset.
     Train: one random anchor per take and epoch. Val: every test_stride-th anchor of every take.
+
+    Padding (defaults reproduce the original full-window-only behaviour):
+      min_past:    fewest real past frames (incl. the anchor) a window needs (default window_size).
+                   Shorter pasts are left-padded; past_mask marks the real frames.
+      min_future:  fewest real future frames a window needs (default future_frames). Shorter futures
+                   are right-padded with visible = 0 and future_mask = 0.
+      max_gap:     largest jump between consecutive frame ids (video frames) treated as continuous
+                   (default null = never cut). Past frames before a larger jump and future frames after
+                   one are masked out like padding.
+      frame_rate:  video frame rate of the frame ids, for dt (default 30).
+    Every window also returns dt (window), the time of each past frame relative to the anchor in seconds,
+    and full (bool): all window + future frames are real.
     """
     def __init__(self, opt):
         self.window = opt['window_size']
         self.future = opt['future_frames']
+        self.min_past = opt.get('min_past') or self.window
+        self.min_future = opt.get('min_future') or self.future
+        self.max_gap = opt.get('max_gap')
+        self.frame_rate = opt.get('frame_rate') or 30
+        assert 1 <= self.min_past <= self.window and 1 <= self.min_future <= self.future
         # camera json id -> first annotated frame, which defines the 'aria' coordinates of a take
         self.first_frames = {}
         super(Dataset_EgoExo_forecast, self).__init__(opt, slice_window=self.window + self.future)
         self.pred_input = opt['pred_input']
         self.stage1_coord = opt.get('stage1_coord', self.coord)
+        # jh: training augmentation (default off): random rotation of the whole sample about the vertical
+        # axis through the last observed camera position, and Gaussian noise [m] on the past skeletons
+        self.aug_rot = bool(opt.get('aug_rot')) and self.split == "train"
+        self.aug_noise = (opt.get('aug_noise') or 0) if self.split == "train" else 0
+        assert not self.aug_rot or self.coord in ('aria', 'global'), 'aug_rot needs a gravity-aligned up axis'
         preds = None
         if self.pred_input:
             print('loading stage-1 predictions from:', opt['stage1_pred'])
@@ -376,7 +410,7 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                     continue
                 body = preds[take_uid]['body']
                 frames = [f for f in frames if f in body]
-            if len(frames) < self.window + self.future:
+            if len(frames) < self.min_past + self.min_future:
                 continue
             skeletons, flags = zip(*[self.parse_skeleton(pose[f][0]["annotation3D"]) for f in frames])
             skeletons = torch.Tensor(np.array(skeletons))
@@ -385,16 +419,47 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
                 'gt': skeletons,
                 'visible': torch.Tensor(np.array(flags)),
                 'aria': torch.Tensor(np.array([self.trajectories[take_uid][f] for f in frames])),
-                'skel_in': torch.Tensor(self.to_coord(take_uid, frames, np.array([body[f] for f in frames]))) if preds is not None else skeletons}
+                'skel_in': torch.Tensor(self.to_coord(take_uid, frames, np.array([body[f] for f in frames]))) if preds is not None else skeletons,
+                'up': self.up_axis(take_uid)}
         del preds
+
+        # valid anchors (index of the last observed frame) of every take
+        self.take_anchors = {}
+        for take_uid, take in self.takes.items():
+            take['frame_ids'] = np.array([int(f) for f in take['frames']])
+            # segment id: increases after every jump larger than max_gap
+            gaps = np.diff(take['frame_ids'])
+            breaks = gaps > self.max_gap if self.max_gap else np.zeros(len(gaps), dtype=bool)
+            take['segment'] = np.concatenate([[0], np.cumsum(breaks)])
+            counts = [self.real_counts(take, a) for a in range(len(take['frames']))]
+            valid = [a for a, (p, f) in enumerate(counts) if p >= self.min_past and f >= self.min_future]
+            if valid:
+                self.take_anchors[take_uid] = valid
+        for take_uid in [t for t in self.takes if t not in self.take_anchors]:
+            del self.takes[take_uid]
         self.takes_uids_forecast = list(self.takes.keys())
 
         # (take_uid, index of the last observed frame)
         stride = opt.get('test_stride') or 1
         self.anchors = [(take_uid, anchor) for take_uid in self.takes_uids_forecast
-                        for anchor in range(self.window - 1, len(self.takes[take_uid]['frames']) - self.future, stride)]
-        print('Forecast takes: {}, anchors: {}, takes without stage-1 predictions: {}'.format(
-            len(self.takes), len(self.anchors), no_pred))
+                        for anchor in self.take_anchors[take_uid][::stride]]
+        full = sum(self.is_full(self.takes[t], a) for t, a in self.anchors)
+        print('Forecast takes: {}, anchors: {} (full: {}, padded: {}), takes without stage-1 predictions: {}'.format(
+            len(self.takes), len(self.anchors), full, len(self.anchors) - full, no_pred))
+
+    def real_counts(self, take, anchor):
+        """Real past (incl. the anchor) and future frames of the window ending at anchor: limited by the
+        take boundaries, window / future_frames and the segment (max_gap) of the anchor."""
+        seg = take['segment']
+        lo = max(0, anchor - self.window + 1)
+        hi = min(len(seg), anchor + 1 + self.future)
+        past = int((seg[lo:anchor + 1] == seg[anchor]).sum())
+        future = int((seg[anchor + 1:hi] == seg[anchor]).sum())
+        return past, future
+
+    def is_full(self, take, anchor):
+        past, future = self.real_counts(take, anchor)
+        return past == self.window and future == self.future
 
     def translate_poses(self, anno, cams, coord, use_rot=False):
         self.first_frames[id(cams)] = next(iter(anno))
@@ -424,21 +489,85 @@ class Dataset_EgoExo_forecast(Dataset_EgoExo_images):
         T = self.world_to_coord(self.coord, T_first, T_frames) @ np.linalg.inv(self.world_to_coord(self.stage1_coord, T_first, T_frames))
         return np.einsum('tij,tkj->tki', T[:, :3, :3], skeletons) + T[:, None, :3, 3]
 
+    def up_axis(self, take_uid):
+        """Gravity direction (world +z) in the coordinates of this dataset."""
+        if self.coord != 'aria':
+            return torch.tensor([0., 0., 1.])
+        cams = self.cameras[take_uid]
+        aria_key = next(key for key in cams if "aria" in key)
+        R_first = np.array(cams[aria_key]['camera_extrinsics'][self.first_frames[id(cams)]])[:3, :3]
+        return torch.Tensor(R_first @ np.array([0., 0., 1.]))
+
+    @staticmethod
+    def quat_mul(q1, q2):
+        """Hamilton product of xyzw quaternions (q1: 4, q2: N x 4), so the sign stays continuous over time."""
+        x1, y1, z1, w1 = q1
+        x2, y2, z2, w2 = q2.unbind(-1)
+        return torch.stack([w1*x2 + x1*w2 + y1*z2 - z1*y2,
+                            w1*y2 - x1*z2 + y1*w2 + z1*x2,
+                            w1*z2 + x1*y2 - y1*x2 + z1*w2,
+                            w1*w2 - x1*x2 - y1*y2 - z1*z2], dim=-1)
+
+    def augment(self, take, past, future, anchor):
+        skel_in, gt = take['skel_in'][past].clone(), take['gt'][future].clone()
+        aria_past, aria_future = take['aria'][past].clone(), take['aria'][future].clone()
+        if self.aug_rot:
+            rot = R.from_rotvec(random.uniform(-np.pi, np.pi)*take['up'].numpy())
+            R_up = torch.Tensor(rot.as_matrix())
+            q_up = torch.Tensor(rot.as_quat())
+            center = take['aria'][anchor, :3]
+            turn = lambda p: (p - center) @ R_up.T + center
+            skel_in, gt = turn(skel_in), turn(gt)
+            for aria in (aria_past, aria_future):
+                aria[:, :3] = turn(aria[:, :3])
+                if aria.shape[1] > 3:
+                    aria[:, 3:7] = self.quat_mul(q_up, aria[:, 3:7])
+        if self.aug_noise:
+            skel_in = skel_in + self.aug_noise*torch.randn_like(skel_in)
+        return skel_in, gt, aria_past, aria_future
+
     def __getitem__(self, index):
         if self.split == "train":
             take_uid = self.takes_uids_forecast[index]
-            anchor = random.randint(self.window - 1, len(self.takes[take_uid]['frames']) - self.future - 1)
+            anchor = random.choice(self.take_anchors[take_uid])
         else:
             take_uid, anchor = self.anchors[index]
         take = self.takes[take_uid]
-        past = slice(anchor - self.window + 1, anchor + 1)
-        future = slice(anchor + 1, anchor + 1 + self.future)
+        n_past, n_future = self.real_counts(take, anchor)
+        past = slice(anchor - n_past + 1, anchor + 1)
+        future = slice(anchor + 1, anchor + 1 + n_future)
 
-        condition = torch.cat([take['skel_in'][past].reshape(self.window, -1), take['aria'][past]], dim=1)
+        # jh: augmentation on the real frames only, before the padding
+        if self.aug_rot or self.aug_noise:
+            skel_in, gt, aria_past, aria_future = self.augment(take, past, future, anchor)
+        else:
+            skel_in, gt = take['skel_in'][past], take['gt'][future]
+            aria_past, aria_future = take['aria'][past], take['aria'][future]
+
+        # left-pad the past, right-pad the future with zeros
+        real_cond = torch.cat([skel_in.reshape(n_past, -1), aria_past], dim=1)
+        condition = real_cond.new_zeros(self.window, real_cond.shape[1])
+        condition[self.window - n_past:] = real_cond
+        past_mask = torch.zeros(self.window)
+        past_mask[self.window - n_past:] = 1
+        dt = torch.zeros(self.window)
+        dt[self.window - n_past:] = torch.from_numpy(
+            (take['frame_ids'][past] - take['frame_ids'][anchor]) / self.frame_rate).float()
+
+        def pad_future(x):  # x: the n_future real future frames
+            out = x.new_zeros((self.future,) + tuple(x.shape[1:]))
+            out[:n_future] = x
+            return out
+        future_mask = torch.zeros(self.future)
+        future_mask[:n_future] = 1
         return {'cond': condition,
-                'gt': take['gt'][future],
-                'visible': take['visible'][future],
-                'aria': take['aria'][future],
+                'past_mask': past_mask,
+                'dt': dt,
+                'gt': pad_future(gt),
+                'visible': pad_future(take['visible'][future]),
+                'aria': pad_future(aria_future),
+                'future_mask': future_mask,
+                'full': n_past == self.window and n_future == self.future,
                 'task': torch.tensor(self.takes_metadata[take_uid]['task_id']),
                 'task_name': self.takes_metadata[take_uid]['parent_task_name'],
                 'take_uid': take_uid,
@@ -465,6 +594,9 @@ class Dataset_EgoExo_images_multi(Dataset):
         self.use_rot = opt["use_rot"]
         self.coord = opt["coord"]
         self.slice_window =  slice_window
+        # optional cleaning of the GT annotations (utils/utils_gt_clean.py), before any coordinate change
+        self.gt_clean = gt_clean_config(opt.get('gt_clean'))
+        self.gt_clean_stats = []
         # load sequences paths
         
         self.image_folder = self.root+'/'+image_folder
@@ -548,8 +680,11 @@ class Dataset_EgoExo_images_multi(Dataset):
         new_pose = {}
         for pose in self.poses:
             #if(len(self.poses[pose]))>self.slice_window+2:
-            new_pose[pose] = self.poses[pose]
+            if self.poses[pose]:  # empty: dropped by gt_clean
+                new_pose[pose] = self.poses[pose]
         self.poses = new_pose
+        if self.gt_clean:
+            print('[{}] {}'.format(self.split, summarize_stats(self.gt_clean_stats)))
         self.joint_idxs = [i for i in range(17)] # 17 keypoints in total
         #self.joint_names = ['left-wrist', 'left-eye', 'nose', 'right-elbow', 'left-ear', 'left-shoulder', 'right-hip', 'right-ear', 'left-knee', 'left-hip', 'right-wrist', 'right-ankle', 'right-eye', 'left-elbow', 'left-ankle', 'right-shoulder', 'right-knee']
         self.joint_names = ['nose','left-eye','right-eye','left-ear','right-ear','left-shoulder','right-shoulder','left-elbow','right-elbow','left-wrist','right-wrist','left-hip','right-hip','left-knee','right-knee','left-ankle','right-ankle']
@@ -569,6 +704,11 @@ class Dataset_EgoExo_images_multi(Dataset):
         print('No camera list: {}'.format(no_cam_list))
 
     def translate_poses(self, anno, cams, coord,use_rot=False):
+        if self.gt_clean:  # raw annotations are in world coordinates here; a dropped take comes back empty
+            anno, stats = clean_annotation(anno, self.gt_clean)
+            self.gt_clean_stats.append(stats)
+            if anno is None:
+                return {}, {}
         trajectory = {}
         to_remove = []
         for key in cams.keys():
