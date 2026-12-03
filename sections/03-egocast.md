@@ -18,6 +18,7 @@ stage-1 errors.
 - **Trajectory is the weak link.** The paper itself says the trajectory needs refinement: the poses look plausible,
   but the global position drifts (AUC 24.41 cm for EgoCast vs 13.34 cm for an oracle given the true trajectory).
 - **Irregular transitions between frames:** each pose is valid, but the root path zigzags instead of moving smoothly.
-- **Frozen visual encoder:** EgoVLP is only fine-tuned; a task-specific visual backbone is untested.
+- **Frozen visual encoder:** EgoVLP is used as a frozen pretrained encoder without fine-tuning; a jointly trained or
+  task-specific visual backbone is unexplored.
 - **No depth:** EgoVLP is trained on video + text narrations, not on depth.
 - **All 15 frames at once:** predicting step by step (autoregressive) is untested.

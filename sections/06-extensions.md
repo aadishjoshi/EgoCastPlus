@@ -4,11 +4,25 @@ Stage 1 = CFM_V2, no padding. **A** and **C** stop the memorizing (overfitting),
 
 | | Change | Result |
 |---|---|---|
-| **A** | Relative input: subtract the last camera position from every input frame | 29.69 → 21.24 cm |
-| **B** | Velocity output: predict frame-to-frame steps and add them up | 29.69 → 21.39 cm |
+| **A** | Relative input: subtract the last camera position from every input frame, so the current head is at (0, 0, 0) | 29.69 → 21.24 cm |
+| **B** | Velocity output: predict how far each joint moves per frame and add the moves up from the last pose | 29.69 → 21.39 cm |
 | **C** | Augmentation: random rotation (±180°) and 2 cm noise on the stage-1 input joints | A+B 20.52 → A+B+C 19.77 cm |
 
 All three together: **29.69 → 19.77 cm (−33%)**.
+
+### How A, B, C fit together
+One forecast, step by step (A and B always, C in training only). Example: the head moves 0.1 m per frame along x.
+
+1. **Input:** the past 8 s of stage-1 poses and head-camera poses (head x: 5.0 → 5.1 → 5.2 m).
+2. **C, augmentation (training only):** a random turn around the vertical axis and 2 cm noise on the joints.
+3. **A, relative input:** subtract the last camera position, so the current head is at (0, 0, 0) (x: −0.2 → −0.1 → 0).
+4. **Network** (Transformer encoder + MLP head) predicts **15 small steps (velocity)**: how far each joint moves per
+   frame (x, y, z), starting at 0 (here Δ = +0.1 m).
+5. **B, add up from the last pose:** P<sub>k</sub> = last pose + Δ<sub>1</sub> + … + Δ<sub>k</sub>, back in the
+   original coordinates (5.3 → 5.4 → … m).
+
+The network only sees positions around zero, but steps don't depend on where you start. Adding them to the real last
+pose gives the forecast.
 
 ### A. Relative input: how, not where
 The same walk is a different set of numbers in every take, so the model memorizes positions. After subtracting
@@ -28,7 +42,7 @@ P<sub>k</sub> = last + Δ<sub>1</sub> + … + Δ<sub>k</sub>.
 At the start of training the last layer is zero, so every Δ = 0 and the forecast is "stand still" (23.08 cm).
 The network only has to learn the movement.
 
-> Next frame: 26.90 → <u>**12.37 cm**</u>. All 15 frames: 29.69 → 21.39 cm.
+> Next frame (t+1, 0.1 s ahead): 26.90 → <u>**12.37 cm**</u> (standing still: 12.48 cm). All 15 frames: 29.69 → 21.39 cm.
 
 ### C. Augmentation: harder to memorize
 Training only, never at evaluation.

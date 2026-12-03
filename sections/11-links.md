@@ -1,6 +1,6 @@
 ## Links
 
-- **Presentation:** [PDF](assets/Group5_EgoCastPlus.pdf) · [PowerPoint (read-only)](assets/Group5_EgoCastPlus.pptx)
+- **Presentation:** [PDF](assets/Group5_EgoCastPlus.pdf) · [PowerPoint](assets/Group5_EgoCastPlus.pptx)
 - **Code:** [github.com/aadishjoshi/EgoCastPlus](https://github.com/aadishjoshi/EgoCastPlus)
 
 ### References

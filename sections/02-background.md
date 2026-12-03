@@ -23,14 +23,20 @@ and third-person (exo) cameras.
 We follow EgoCast and use **3D keypoints**: 17 body joints (COCO layout), each an (x, y, z) position, no body model.
 (UniEgoMotion instead uses the SMPL-X body mesh.)
 
-**MPJPE** (mean per-joint position error) is the average distance between predicted and ground-truth joints over
-all joints and forecast frames, in cm. **MPJVE** does the same for joint velocities.
+Popular metrics for this task:
+
+| Metric | Full name | What it measures |
+|---|---|---|
+| **MPJPE** | Mean Per Joint Position Error | average distance between predicted and ground-truth joints, over all joints and frames (no alignment) |
+| **MPJVE** | Mean Per Joint Velocity Error | the same for joint velocities (frame-to-frame movement) |
+| FID | Fréchet Inception Distance | how realistic generated motions are as a whole; only for generative models |
+| AUC | Area Under Curve | area under the MPJPE-vs-time curve; EgoCast reports it |
+
+We report **MPJPE in cm** (lower is better).
 
 ### Papers we built on
 
-<div class="warn">⚠ Draft: content needs revision</div>
-
-| | EgoCast (Escobar et al., 2024) | UniEgoMotion (Patel et al., 2025) |
-|---|---|---|
-| Body representation | 3D keypoints | SMPL-X |
-| Role for us | our baseline and pipeline | idea for the diffusion-inpainting forecaster |
+| Paper | Body representation |
+|---|---|
+| **EgoCast**: M. Escobar, J. Puentes, C. Forigua, J. Pont-Tuset, K.-K. Maninis, P. Arbelaez. *EgoCast: Forecasting Egocentric Human Pose in the Wild.* 2024. [arXiv:2412.02903](https://doi.org/10.48550/arXiv.2412.02903) | 3D keypoints |
+| **UniEgoMotion**: C. Patel, H. Nakamura, Y. Kyuragi, K. Kozuka, J.C. Niebles, E. Adeli. *UniEgoMotion: A Unified Model for Egocentric Motion Reconstruction, Forecasting, and Generation.* 2025. [arXiv:2508.01126](https://doi.org/10.48550/arXiv.2508.01126) | SMPL-X |

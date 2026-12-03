@@ -1,9 +1,11 @@
-## Diffusion-inpainting forecaster
+## Forecasting model ablation: diffusion inpainting
 
-<div class="warn">⚠ Draft: content needs revision</div>
+Diffusion inpainting (as in UniEgoMotion) vs our MLP forecaster: the MLP was the stronger model.
 
-Following UniEgoMotion, we also tried a generative forecaster: a diffusion model that starts from noise and refines
-the future poses over several denoising steps, filling in ("inpainting") the future frames given the observed past.
-It uses the same relative input and augmentation as our MLP forecaster (no velocity output).
+Stage 1 = CFM_V3, with padding, validation MPJPE (cm).
 
-The comparison with the MLP forecaster is in the Results below.
+| Forecaster | MPJPE (cm) |
+|---|---|
+| Repeat last pose | 28.50 |
+| Diffusion inpainting | 22.49 |
+| ★ MLP forecaster | **21.68** |

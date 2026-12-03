@@ -9,20 +9,20 @@ Each block on the page is one Markdown file in `sections/`. Edit only the file y
 | File | Block |
 |---|---|
 | `sections/01-overview.md` | Overview + headline numbers |
-| `sections/02-background.md` | Task, Ego-Exo4D, keypoints, MPJPE, related papers |
+| `sections/02-background.md` | Task, Ego-Exo4D, keypoints, metrics, related papers |
 | `sections/03-egocast.md` | EgoCast pipeline + research gaps |
-| `sections/04-baseline.md` | Re-implemented baseline, overfitting |
-| `sections/05-extensions.md` | Changes A / B / C |
-| `sections/06-stage1.md` | Stage 1 progress (CFM versions) |
+| `sections/04-stage1.md` | Stage 1 (CFM_V1 → V5, confidence-aware regression) |
+| `sections/05-baseline.md` | Re-implemented forecast baseline, overfitting |
+| `sections/06-extensions.md` | Changes A / B / C + how they fit together |
 | `sections/07-ablation.md` | Stage 2 ablation + comparison GIF |
-| `sections/08-diffusion.md` | Diffusion-inpainting forecaster |
-| `sections/09-results.md` | Best results (padding / no padding) + model ablation |
-| `sections/10-findings.md` | Key findings |
+| `sections/08-diffusion.md` | Forecasting model ablation: diffusion inpainting vs MLP |
+| `sections/09-results.md` | Best results (padding / no padding) |
+| `sections/10-direction.md` | Research direction |
 | `sections/11-links.md` | Slides, code, references |
 
-To add a block (e.g. "Research direction"): create `sections/12-direction.md` starting with
-`## Research direction`, then add `{ "id": "direction", "nav": "Direction", "file": "12-direction.md" }` to
-`sections.json` where it should appear. Leave out `"nav"` to keep it out of the top menu.
+To add a block: create e.g. `sections/12-extra.md` starting with `## Title`, then add
+`{ "id": "extra", "nav": "Extra", "file": "12-extra.md" }` to `sections.json` where it should appear.
+Leave out `"nav"` to keep it out of the top menu.
 
 Then:
 

@@ -2,12 +2,12 @@
   { "id": "overview",    "nav": "Overview",    "file": "01-overview.md" },
   { "id": "background",  "nav": "Background",  "file": "02-background.md" },
   { "id": "egocast",     "nav": "EgoCast",     "file": "03-egocast.md" },
-  { "id": "baseline",    "nav": "Baseline",    "file": "04-baseline.md" },
-  { "id": "extensions",  "nav": "Our changes", "file": "05-extensions.md" },
-  { "id": "stage1",      "nav": "Stage 1",     "file": "06-stage1.md" },
+  { "id": "stage1",      "nav": "Stage 1",     "file": "04-stage1.md" },
+  { "id": "baseline",    "nav": "Forecast baseline", "file": "05-baseline.md" },
+  { "id": "extensions",  "nav": "Our changes", "file": "06-extensions.md" },
   { "id": "ablation",    "nav": "Stage 2 ablation", "file": "07-ablation.md" },
   { "id": "diffusion",                         "file": "08-diffusion.md" },
   { "id": "results",     "nav": "Results",     "file": "09-results.md" },
-  { "id": "findings",    "nav": "Findings",    "file": "10-findings.md" },
+  { "id": "direction",   "nav": "Direction",   "file": "10-direction.md" },
   { "id": "links",       "nav": "Links",       "file": "11-links.md" }
 ]
